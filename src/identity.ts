@@ -6,7 +6,7 @@ type Vault = Profile & { login: string; key: JsonWebKey }
 export type Identity = User & { vault: Vault; seal: CryptoKey; salt: string }
 export type Badge = { profile: Profile; login: string; pub: string; signature: string }
 export const palette = [
-  '#b74923',
+  '#485568',
   '#467565',
   '#566c87',
   '#936b37',
@@ -17,6 +17,7 @@ export const palette = [
   '#148475',
   '#b04a7f',
   '#af5939',
+  '#b74923',
   '#4d5ba8',
 ]
 const encoder = new TextEncoder()

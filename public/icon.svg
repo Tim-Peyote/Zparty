@@ -1,12 +1,17 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 40 40">
+<svg width="1024" height="1024" viewBox="0 0 100 100" xmlns="http://www.w3.org/2000/svg">
   <defs>
-    <linearGradient id="signal" x1="0" y1="0" x2=".4" y2="1">
-      <stop stop-color="#ff804a"/><stop offset="1" stop-color="#ff551b"/>
+    <linearGradient id="background" x2="0.2" y2="1">
+      <stop stop-color="#34363b"/>
+      <stop offset="1" stop-color="#101113"/>
+    </linearGradient>
+    <linearGradient id="edge" x2="0" y2="1">
+      <stop stop-color="#ffffff" stop-opacity=".38"/>
+      <stop offset=".52" stop-color="#ffffff" stop-opacity="0"/>
+      <stop offset="1" stop-color="#000000" stop-opacity=".25"/>
     </linearGradient>
   </defs>
-  <rect x="2" y="2" width="36" height="36" rx="8" fill="url(#signal)"/>
-  <g transform="translate(6 6) scale(.7)" fill="#191915">
-    <path d="M4 5H36V12L17 27H30V35H3V28L22 13H4Z"/>
-    <circle cx="35" cy="31" r="3"/>
+  <path d="M50 5H64C75 5 82.4 5.1 88.7 11.3C94.9 17.6 95 25 95 36V64C95 75 94.9 82.4 88.7 88.7C82.4 94.9 75 95 64 95H36C25 95 17.6 94.9 11.3 88.7C5.1 82.4 5 75 5 64V36C5 25 5.1 17.6 11.3 11.3C17.6 5.1 25 5 36 5Z" fill="url(#background)" stroke="url(#edge)" stroke-width=".82"/>
+  <g transform="translate(50 51.236) scale(0.618034) translate(-50 -50)" fill="#f8f9fa">
+    <path fill-rule="evenodd" d="M10.1 40.2C10.7 38.7 10.7 37.5 10.05 36C6.7 28.3 4.8 20.8 6.8 10.5C7.8 5.35 11.6 4.1 15.4 7.4C23 14 29 17.1 37.2 15.9C45.7 14.65 54.3 14.65 62.8 15.9C71 17.1 77 14 84.6 7.4C88.4 4.1 92.2 5.35 93.2 10.5C95.2 20.8 93.3 28.3 89.95 36C89.3 37.5 89.3 38.7 89.9 40.2C94.9 52.7 98 63.8 98 74.8C98 86.2 93.95 93 85.8 93C78.6 93 73.3 88.35 67.1 83.3C64.9 81.5 62.6 81 59.8 81.5C53.3 82.66 46.7 82.66 40.2 81.5C37.4 81 35.1 81.5 32.9 83.3C26.7 88.35 21.4 93 14.2 93C6.05 93 2 86.2 2 74.8C2 63.8 5.1 52.7 10.1 40.2Z M20.1 39.2A4.55 4.55 0 0 1 26.53 32.77L30.9 37.14L35.27 32.77A4.55 4.55 0 0 1 41.7 39.2L37.33 43.57L41.7 47.94A4.55 4.55 0 0 1 35.27 54.37L30.9 50L26.53 54.37A4.55 4.55 0 0 1 20.1 47.94L24.47 43.57Z M58.2 42.6L76 33.53A4.55 4.55 0 0 1 80.13 41.64L62.33 50.71A4.55 4.55 0 0 1 58.2 42.6Z M34 68C30 65.7 31.8 60.5 36.1 61.1C48.6 62.8 60.2 60.2 70.7 54.4C74.4 52.4 77.5 56.3 75.05 59.95C66.5 72.7 48.7 76.45 34 68Z"/>
   </g>
 </svg>

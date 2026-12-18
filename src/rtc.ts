@@ -21,7 +21,7 @@ export type Broadcast = 'screen' | 'music'
 type Streams = Partial<Record<Broadcast, string>>
 export type Member = User & { id: string; active: Slot[]; streams: Streams; surface?: string }
 export type Room = { code: string; title: string; protected?: boolean }
-export type Message = User & { body: string; gif?: string; time: number }
+export type Message = User & { author: string; body: string; gif?: string; time: number }
 type Signal = { desc?: RTCSessionDescriptionInit; ice?: RTCIceCandidateInit }
 type Packet =
   | { type: 'hello'; proof: string; badge: Badge }
@@ -33,7 +33,6 @@ type Packet =
   | { type: 'rtc'; to: string; from?: string; signal: Signal }
   | { type: 'denied' }
   | { type: 'profile'; badge: Badge }
-  | { type: 'full' }
 type Events = {
   ready: (room: Room, id: string) => void
   error: (description: string) => void
@@ -315,10 +314,6 @@ export class Session {
         c.close()
         return
       }
-      if (this.members.length >= 6) {
-        c.send({ type: 'full' })
-        return
-      }
       clearTimeout(timeout)
       this.guests.set(c.peer, c)
       this.members.push({ id: c.peer, ...person, active: [], streams: {} })
@@ -381,16 +376,27 @@ export class Session {
       this.roster()
     }
   }
+  // Silent listeners share only the room's signaling channel. Open a direct
+  // media connection for a broadcaster or a participant with live mic/camera.
+  private mediaLink(id: string) {
+    if (id === this.id || !this.members.some((m) => m.id === id)) return
+    const existing = this.links.get(id)
+    if (existing) return existing
+    const link = new Link(this, id, this.id < id)
+    this.links.set(id, link)
+    if (!this.interval)
+      this.interval = window.setInterval(
+        () => this.links.forEach((l) => void l.measure().catch(() => {})),
+        3000,
+      )
+    return link
+  }
   private incoming = Promise.resolve()
   private receive(p: Packet) {
     this.incoming = this.incoming
       .then(async () => {
         if (this.closed || !p) return
         if (p.type === 'denied') return this.fail('Неверный пароль комнаты')
-        if (p.type === 'full') {
-          this.fail('В комнате уже шесть участников')
-          return
-        }
         if (p.type === 'welcome' && !this.joined) {
           if (p.proof !== (await digest('host' + this.id + this.secret)))
             return this.fail('Неверный код')
@@ -402,20 +408,16 @@ export class Session {
         }
         if (!this.joined) return
         if (p.type === 'roster' && Array.isArray(p.members)) {
-          this.members = p.members.slice(0, 6)
+          this.members = [...p.members]
+          const ids = new Set(this.members.map((m) => m.id))
           for (const [id, link] of this.links)
-            if (!this.members.some((m) => m.id === id)) {
+            if (!ids.has(id)) {
               link.pc.close()
               this.links.delete(id)
             }
-          for (const m of this.members)
-            if (m.id !== this.id && !this.links.has(m.id))
-              this.links.set(m.id, new Link(this, m.id, this.id < m.id))
-          if (this.links.size && !this.interval)
-            this.interval = window.setInterval(
-              () => this.links.forEach((l) => void l.measure().catch(() => {})),
-              3000,
-            )
+          const live = (m: Member) => m.active.includes('mic') || m.active.includes('camera')
+          const publishing = this.members.some((m) => m.id === this.id && live(m))
+          for (const m of this.members) if (publishing || live(m)) this.mediaLink(m.id)
           if (!this.links.size) {
             clearInterval(this.interval)
             this.interval = undefined
@@ -428,6 +430,7 @@ export class Session {
           if (author)
             this.events.message({
               ...profile(author),
+              author: author.id,
               login: author.login,
               tag: author.tag,
               body: clip(p.body, 1500),
@@ -436,19 +439,21 @@ export class Session {
             })
         }
         if (p.type === 'subscribe' && p.from && (p.slot === 'music' || p.slot === 'screen')) {
-          const link = this.links.get(p.from)
-          if (link && this.tracks[p.slot]?.id === p.token) {
+          if (!this.tracks[p.slot] || this.tracks[p.slot]?.id !== p.token) return
+          const link = p.enabled ? this.mediaLink(p.from) : this.links.get(p.from)
+          if (link) {
             link.subscribed[p.slot] = p.enabled ? p.token : undefined
             this.countAudience()
             await link.sync()
           }
         }
-        if (p.type === 'rtc' && p.from) this.links.get(p.from)?.handle(p.signal)
+        if (p.type === 'rtc' && p.from) this.mediaLink(p.from)?.handle(p.signal)
       })
       .catch(() => this.fail('Ошибка обмена данными'))
   }
   send(p: Packet) {
     if (this.closed) return
+    if (p.type === 'subscribe' && p.enabled) this.mediaLink(p.to)
     if (this.host) this.route(p, this.id)
     else this.upstream?.send(p)
   }

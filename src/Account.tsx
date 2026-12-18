@@ -14,7 +14,7 @@ export function Avatar({ person }: { person: Profile }) {
   const p = profile(person)
   return (
     <span className="avatar" style={{ background: p.color }}>
-      {p.avatar ? <img alt="" src={p.avatar} /> : p.name.slice(0, 1).toUpperCase()}
+      {p.avatar ? <img alt="" src={p.avatar} /> : Array.from(p.name)[0].toUpperCase()}
     </span>
   )
 }

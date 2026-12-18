@@ -75,6 +75,25 @@ export class Capture {
     Object.values(this.tracks).forEach((t) => t?.stop())
     this.tracks = {}
   }
+  // Move locally previewed devices into the call only on explicit join.
+  release() {
+    const devices = this.tracks
+    this.tracks = {}
+    this.clear()
+    return devices
+  }
+  adopt(devices: Tracks) {
+    this.clear()
+    for (const slot of ['mic', 'camera'] as const) {
+      const track = devices[slot]
+      if (!track || track.readyState !== 'live') continue
+      this.tracks[slot] = track
+      track.onended = () => {
+        if (this.tracks[slot] === track) this.stop(slot)
+      }
+    }
+    this.changed({ ...this.tracks })
+  }
   async start(slot: Exclude<Slot, 'system'>, p: Preferences, display?: MediaStream) {
     if (this.pending.has(slot)) {
       display?.getTracks().forEach((t) => t.stop())

@@ -53,7 +53,7 @@ button:active:not(:disabled) {
 }
 .viewSwitch [aria-pressed='true'] {
   background: transparent;
-  color: #ff8454;
+  color: var(--accent);
 }
 .viewSwitch [aria-pressed='true'] svg,
 .sources [aria-pressed='true'] svg,
@@ -61,11 +61,11 @@ footer .on svg,
 .composer [aria-expanded='true'] svg {
   animation: ack 0.24s var(--snap);
 }
-.sharePicker .check {
+dialog .check {
   justify-content: space-between;
   flex-direction: row-reverse;
 }
-.sharePicker .check input {
+dialog .check input {
   appearance: none;
   width: 36px;
   height: 21px;
@@ -77,7 +77,7 @@ footer .on svg,
   cursor: pointer;
   transition: background-color 0.16s;
 }
-.sharePicker .check input:before {
+dialog .check input:before {
   content: '';
   display: block;
   width: 15px;
@@ -87,11 +87,12 @@ footer .on svg,
   box-shadow: 0 1px 3px #08080740;
   transition: transform 0.19s var(--snap);
 }
-.sharePicker .check input:checked {
+dialog .check input:checked {
   background: var(--accent);
 }
-.sharePicker .check input:checked:before {
+dialog .check input:checked:before {
   transform: translateX(15px);
+  background: #1b1d21;
 }
 dialog[open],
 .previewPanel {
@@ -131,7 +132,7 @@ aside {
     box-shadow 0.15s;
 }
 .composer:focus-within {
-  box-shadow: 0 0 0 3px #ff723815;
+  box-shadow: 0 0 0 3px #94989e15;
 }
 .composer .send {
   animation: ack 0.18s var(--snap);
@@ -141,24 +142,13 @@ aside {
   transition: opacity 0.15s;
 }
 .person:active:not(:has(button:active, input:active)):after {
-  box-shadow: inset 0 0 0 2px #ff784077;
+  box-shadow: inset 0 0 0 2px #ffffff77;
 }
 .people {
   isolation: isolate;
 }
 .people .featured {
   z-index: 1;
-}
-.channelMark > svg rect {
-  transform-box: fill-box;
-  transform-origin: center;
-  animation: soundIn 0.48s var(--snap) backwards;
-}
-.channelMark > svg rect:nth-child(3n) {
-  animation-delay: 0.06s;
-}
-.channelMark > svg rect:nth-child(3n + 1) {
-  animation-delay: 0.11s;
 }
 @media (hover: hover) {
   .icon:hover:not(:disabled) svg,
@@ -186,13 +176,7 @@ aside {
   .primary:hover {
     box-shadow:
       inset 0 1px #ffffff24,
-      0 3px 14px #f8632938;
-  }
-  .channelMark .readyIcon {
-    transition: transform 0.22s var(--spring);
-  }
-  .standby:has(.primary:hover) .readyIcon {
-    transform: translateY(-2px) scale(1.035);
+      0 3px 14px #12141830;
   }
 }
 @keyframes ack {
@@ -224,11 +208,6 @@ aside {
     transform: translateY(4px);
   }
 }
-@keyframes soundIn {
-  from {
-    transform: scaleY(0.1);
-  }
-}
 @keyframes fadeIn {
   from {
     opacity: 0;
@@ -245,8 +224,7 @@ aside {
   }
   button:active:not(:disabled),
   button:hover svg,
-  .glyphs button:hover,
-  .standby:has(.primary:hover) .readyIcon {
+  .glyphs button:hover {
     transform: none !important;
   }
 }

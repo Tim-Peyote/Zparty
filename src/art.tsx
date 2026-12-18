@@ -1,29 +1,12 @@
+// The face occupies 1/φ of the 100-unit app icon canvas before optical correction for small sizes.
+// The eye centres follow the 38.2% spacing, with 4.55-unit rounded ends.
 export function Logo() {
   return (
-    <svg viewBox="0 0 40 40" aria-hidden="true">
-      <path d="M4 5H36V12L17 27H30V35H3V28L22 13H4Z" fill="currentColor" />
-      <circle cx="35" cy="31" r="3" fill="currentColor" />
+    <svg viewBox="-4 -4 108 108" fill="currentColor" aria-hidden="true">
+      <path
+        fillRule="evenodd"
+        d="M10.1 40.2C10.7 38.7 10.7 37.5 10.05 36C6.7 28.3 4.8 20.8 6.8 10.5C7.8 5.35 11.6 4.1 15.4 7.4C23 14 29 17.1 37.2 15.9C45.7 14.65 54.3 14.65 62.8 15.9C71 17.1 77 14 84.6 7.4C88.4 4.1 92.2 5.35 93.2 10.5C95.2 20.8 93.3 28.3 89.95 36C89.3 37.5 89.3 38.7 89.9 40.2C94.9 52.7 98 63.8 98 74.8C98 86.2 93.95 93 85.8 93C78.6 93 73.3 88.35 67.1 83.3C64.9 81.5 62.6 81 59.8 81.5C53.3 82.66 46.7 82.66 40.2 81.5C37.4 81 35.1 81.5 32.9 83.3C26.7 88.35 21.4 93 14.2 93C6.05 93 2 86.2 2 74.8C2 63.8 5.1 52.7 10.1 40.2Z M20.1 39.2A4.55 4.55 0 0 1 26.53 32.77L30.9 37.14L35.27 32.77A4.55 4.55 0 0 1 41.7 39.2L37.33 43.57L41.7 47.94A4.55 4.55 0 0 1 35.27 54.37L30.9 50L26.53 54.37A4.55 4.55 0 0 1 20.1 47.94L24.47 43.57Z M58.2 42.6L76 33.53A4.55 4.55 0 0 1 80.13 41.64L62.33 50.71A4.55 4.55 0 0 1 58.2 42.6Z M34 68C30 65.7 31.8 60.5 36.1 61.1C48.6 62.8 60.2 60.2 70.7 54.4C74.4 52.4 77.5 56.3 75.05 59.95C66.5 72.7 48.7 76.45 34 68Z"
+      />
     </svg>
-  )
-}
-
-// A static channel mark. The in-call activity lights use actual microphone levels.
-export function ChannelMark() {
-  const bars = [4, 8, 4, 12, 8, 20, 10, 5, 14, 30, 18, 8, 36, 64, 28, 12, 42, 20, 9, 16, 6]
-  const wave = (
-    <svg viewBox="0 0 170 80">
-      {bars.map((h, i) => (
-        <rect key={i} x={i * 8} y={40 - h / 2} width="3" height={h} rx="1" opacity={(i + 1) / 29} />
-      ))}
-    </svg>
-  )
-  return (
-    <div className="channelMark" aria-hidden="true">
-      {wave}
-      <div className="readyIcon">
-        <Logo />
-      </div>
-      {wave}
-    </div>
   )
 }

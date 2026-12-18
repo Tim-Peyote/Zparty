@@ -8,7 +8,12 @@ import { createRoot } from 'react-dom/client'
 import {
   AudioLines,
   Copy,
-  DoorOpen,
+  Moon,
+  Sun,
+  PanelLeft,
+  ArrowRight,
+  ArrowDown,
+  Pencil,
   Headphones,
   HeadphoneOff,
   LockKeyhole,
@@ -36,9 +41,10 @@ import {
 import '@fontsource-variable/inter/index.css'
 import './style.css'
 import './motion.css'
+import './studio.css'
 import { Broadcasts, feedKey, liveFeeds, MusicPicker, type Feed } from './Broadcasts'
 import { channels, editChannel, type Channel } from './native'
-import { ChannelMark, Logo } from './art'
+import { Logo } from './art'
 import { Account, Avatar } from './Account'
 import { profile, type Identity } from './identity'
 import { Session, micReceivers, type Member, type Room, type Tracks, type Message } from './rtc'
@@ -172,8 +178,137 @@ function Meter({ track }: { track: MediaStreamTrack }) {
   )
 }
 
+function Lobby({
+  prefs,
+  nick,
+  identity,
+  settings,
+  info,
+  saveName,
+  connect,
+}: {
+  prefs: Preferences
+  nick: string
+  identity?: Identity
+  settings: () => void
+  info: (text: string) => void
+  saveName: (name: string) => void
+  connect: (name: string, preview: Tracks) => void
+}) {
+  const [name, rename] = useState(nick)
+  const [tracks, setTracks] = useState<Tracks>({})
+  const [preview] = useState(() => new Capture(setTracks, info))
+  const [pending, wait] = useState(false)
+  const active = useRef(true)
+  useEffect(() => {
+    rename(nick)
+  }, [nick])
+  useEffect(() => {
+    active.current = true
+    return () => {
+      active.current = false
+      preview.clear()
+    }
+  }, [preview])
+  useEffect(() => {
+    if (preview.tracks.mic) preview.stop('mic')
+  }, [prefs.mic, prefs.agc, prefs.noise, prefs.echo, prefs.ptt, preview])
+  async function toggle(slot: 'mic' | 'camera') {
+    if (tracks[slot]) return preview.stop(slot)
+    wait(true)
+    await preview.start(slot, prefs)
+    if (active.current) wait(false)
+  }
+  const guestName = name.trim() || 'Гость'
+  return (
+    <main className="lobby">
+      <form
+        className="preflight"
+        onSubmit={(e) => {
+          e.preventDefault()
+          if (pending) return
+          const devices = preview.release()
+          setTracks({})
+          connect(guestName, devices)
+        }}
+      >
+        <div className="selfView">
+          {tracks.camera ? (
+            <Player track={tracks.camera} video />
+          ) : !identity && guestName === 'Гость' ? (
+            <span className="avatar">
+              <Logo />
+            </span>
+          ) : (
+            <Avatar person={identity ?? profile({ name: guestName })} />
+          )}
+          {tracks.mic && (
+            <div className="deviceState">
+              <Mic />
+              {prefs.ptt ? <span>{prefs.hotkey}</span> : <Meter track={tracks.mic} />}
+            </div>
+          )}
+          <div className="previewTools">
+            <button
+              type="button"
+              className="icon"
+              title={tracks.mic ? 'Выключить микрофон' : 'Проверить и включить микрофон'}
+              aria-label="Микрофон при входе"
+              disabled={pending}
+              aria-pressed={!!tracks.mic}
+              onClick={() => toggle('mic')}
+            >
+              {tracks.mic ? <Mic /> : <MicOff />}
+            </button>
+            <button
+              type="button"
+              className="icon"
+              title={tracks.camera ? 'Выключить камеру' : 'Проверить и включить камеру'}
+              aria-label="Камера при входе"
+              disabled={pending}
+              aria-pressed={!!tracks.camera}
+              onClick={() => toggle('camera')}
+            >
+              {tracks.camera ? <Video /> : <VideoOff />}
+            </button>
+            <button type="button" className="icon" title="Настройки звука" onClick={settings}>
+              <Settings2 />
+            </button>
+          </div>
+        </div>
+        <div className="joinStrip">
+          <label className="nameField">
+            <span>Имя в канале</span>
+            <input
+              aria-label="Имя в канале"
+              maxLength={24}
+              value={name}
+              placeholder="Гость"
+              readOnly={!!identity}
+              onChange={(e) => rename(e.target.value)}
+              onFocus={(e) => e.currentTarget.select()}
+              onBlur={() => {
+                saveName(guestName)
+                rename(guestName)
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape') rename(nick)
+              }}
+            />
+            {!identity && <Pencil />}
+          </label>
+          <button className="joinNow" disabled={pending}>
+            Подключиться <ArrowRight />
+          </button>
+        </div>
+      </form>
+    </main>
+  )
+}
+
 function Settings({ prefs, save }: { prefs: Preferences; save: (p: Preferences) => void }) {
   const [p, set] = useState(prefs)
+  const [musicTab, chooseMusic] = useState(false)
   const [devices, setDevices] = useState<MediaDeviceInfo[]>([])
   const [test, setTest] = useState<MediaStreamTrack>()
   const [error, setError] = useState('')
@@ -246,29 +381,60 @@ function Settings({ prefs, save }: { prefs: Preferences; save: (p: Preferences) 
         save({ ...p, name: p.name.trim() || 'Гость' })
       }}
     >
-      {selector('mic', 'Микрофон')}
-      {selector('output', 'Динамики или наушники')}
-      <VoiceSettings p={p} set={set} />
-      {selector('music', 'Вход секвенсора · стерео')}
-      <small>
-        Направьте мастер-выход DAW на Loopback аудиоинтерфейса или виртуальный кабель и выберите его
-        здесь. Для музыки обработка отключена.
-      </small>
-      <div className="row tests">
-        <button type="button" onClick={() => check()}>
+      <div className="segmented soundTabs">
+        <button
+          type="button"
+          aria-pressed={!musicTab}
+          onClick={() => {
+            chooseMusic(false)
+            setTest(undefined)
+          }}
+        >
           <Mic />
-          Проверить микрофон
+          Голос
         </button>
-        {p.music && (
-          <button type="button" onClick={() => check(true)}>
-            Проверить DAW
-          </button>
-        )}
+        <button
+          type="button"
+          aria-pressed={musicTab}
+          onClick={() => {
+            chooseMusic(true)
+            setTest(undefined)
+          }}
+        >
+          <AudioLines />
+          Музыка и DAW
+        </button>
+      </div>
+      {musicTab ? (
+        <>
+          {selector('music', 'Вход секвенсора · стерео')}
+          <small>
+            Выберите Loopback звуковой карты или виртуальный кабель, на который направлен звук из DAW.
+            Шумоподавление и регулировка усиления отключены.
+          </small>
+        </>
+      ) : (
+        <>
+          {selector('mic', 'Микрофон')}
+          {selector('output', 'Динамики или наушники')}
+          <VoiceSettings p={p} set={set} />
+        </>
+      )}
+      <div className="row tests">
+        <button type="button" onClick={() => check(musicTab)} disabled={musicTab && !p.music}>
+          {musicTab ? <AudioLines /> : <Mic />}
+          {musicTab ? 'Проверить DAW' : 'Проверить микрофон'}
+        </button>
       </div>
       {test && (
         <div className="row">
           <Meter track={test} />
-          <button type="button" className="icon" onClick={() => setTest(undefined)}>
+          <button
+            type="button"
+            className="icon"
+            aria-label="Остановить проверку"
+            onClick={() => setTest(undefined)}
+          >
             <X />
           </button>
         </div>
@@ -281,11 +447,18 @@ function Settings({ prefs, save }: { prefs: Preferences; save: (p: Preferences) 
 
 function App() {
   const [prefs, setPrefs] = useState<Preferences>(() => ({ ...defaults, ...read('preferences', {}) }))
+  const [dark, setDark] = useState(() =>
+    read('zparty.dark', window.matchMedia('(prefers-color-scheme: dark)').matches),
+  )
+  const [collapsed, collapse] = useState(() => read('zparty.collapsed', false))
+  useEffect(() => {
+    localStorage.setItem('zparty.collapsed', JSON.stringify(collapsed))
+  }, [collapsed])
   const [custom, setCustom] = useState<Channel[]>([])
   const [selected, setSelected] = useState<Channel>(presets[0])
   const [remove, setRemove] = useState<Channel>()
   const [next, setNext] = useState<Channel>()
-  const [unread, setUnread] = useState(false)
+  const [unread, setUnread] = useState(0)
   const chatOpen = useRef(window.innerWidth > 900)
   useEffect(() => {
     void channels()
@@ -326,6 +499,12 @@ function App() {
   const [watching, setWatching] = useState<string[]>([])
   const [audience, setAudience] = useState({ screen: 0, music: 0 })
   const end = useRef<HTMLDivElement>(null)
+  const following = useRef(true)
+  function latest() {
+    following.current = true
+    setUnread(0)
+    end.current?.scrollIntoView({ block: 'end' })
+  }
   const session = useRef<Session | null>(null)
   const timeout = useRef<number>(0)
   function info(text: string) {
@@ -341,8 +520,8 @@ function App() {
       }, info),
   )
   useEffect(() => {
-    void end.current?.scrollIntoView()
-  }, [chat, messages])
+    if (chat && (following.current || messages.at(-1)?.author === self)) latest()
+  }, [chat, messages, self])
   useEffect(() => {
     const close = () => {
       session.current?.close()
@@ -390,12 +569,20 @@ function App() {
     pin('')
     setAudience({ screen: 0, music: 0 })
     setDeaf(false)
+    following.current = true
     setChat(window.innerWidth > 900)
     chatOpen.current = window.innerWidth > 900
-    setUnread(false)
+    setUnread(0)
     setNext(undefined)
   }
-  function enter(r: Room, host: boolean, username: string, channel?: Channel, pass = '') {
+  function enter(
+    r: Room,
+    host: boolean,
+    username: string,
+    channel?: Channel,
+    pass = '',
+    preview?: Tracks,
+  ) {
     if (session.current) return
     const nick = identity?.name || username.trim() || 'Гость'
     setPassword('')
@@ -403,6 +590,7 @@ function App() {
     setNotice('')
     setModal(null)
     setBusy(true)
+    if (preview) capture.adopt(preview)
     const s = new Session(
       r,
       host,
@@ -410,6 +598,7 @@ function App() {
       {
         ready: (data, id) => {
           setRoom(data)
+          if (preview) s.update(capture.tracks)
           setSelf(id)
           setBusy(false)
           save({ ...prefs, name: nick })
@@ -433,7 +622,7 @@ function App() {
         },
         message: (m) => {
           setMessages((prev) => [...prev.slice(-299), m])
-          if (!chatOpen.current) setUnread(true)
+          if (!chatOpen.current || !following.current) setUnread((n) => n + 1)
         },
         track: (id, key, t) => setRemote((prev) => ({ ...prev, [id]: { ...prev[id], [key]: t } })),
         latency: (id, rtt) => setLatency((prev) => (prev[id] === rtt ? prev : { ...prev, [id]: rtt })),
@@ -453,7 +642,7 @@ function App() {
     setName(prefs.name)
     setModal('create')
   }
-  function connect(channel: Channel, nick = prefs.name, pass = '') {
+  function connect(channel: Channel, nick = prefs.name, pass = '', preview?: Tracks) {
     if (room && selected.id === channel.id) return
     if (room && owner && members.length > 1) {
       setPendingPassword(pass)
@@ -462,7 +651,7 @@ function App() {
       return
     }
     if (room) leave()
-    enter({ title: channel.title, code: '' }, true, nick, channel, pass)
+    enter({ title: channel.title, code: '' }, true, nick, channel, pass, preview)
   }
   async function addChannel() {
     try {
@@ -489,7 +678,8 @@ function App() {
   const subscribed = (f: Feed) => watching.includes(feedKey(f))
   const playing = (m: Member, slot: 'screen' | 'music') =>
     feeds.find((f) => f.m.id === m.id && f.slot === slot && subscribed(f))
-  const main = feeds.find((f) => f.slot === 'screen' && subscribed(f))?.m
+  const viewed = feeds.find((f) => f.slot === 'screen' && subscribed(f))
+  const main = viewed?.m
   const screenTrack = main && get(main).screen
   const focused = layout === 'focus' || (layout === 'auto' && !!screenTrack)
   const target = focused
@@ -501,7 +691,7 @@ function App() {
           self)
     : ''
   const tileCount = members.length + Number(!!screenTrack)
-  const { gallery, remember } = useTileMotion(target, layout)
+  const { gallery, remember } = useTileMotion(target, layout, tileCount)
   function changeLayout(mode: Layout) {
     if (mode !== layout || pinned) remember()
     setLayout(mode)
@@ -544,9 +734,10 @@ function App() {
   const activeChannel = room ? selected : selected.id === 'remote' ? presets[0] : selected
   const Current = Volume2
   const toggleChat = () => {
+    following.current = true
     chatOpen.current = !chat
     setChat(!chat)
-    setUnread(false)
+    setUnread(0)
   }
   const disconnect = () => {
     setNext(undefined)
@@ -567,15 +758,23 @@ function App() {
   const nick = me?.name ?? prefs.name
   return (
     <>
-      <div className="workspace">
+      <div className={'workspace ' + (dark ? 'graphite' : 'chalk') + (collapsed ? ' collapsed' : '')}>
         <section className="sidebar">
           <div className="brand">
             <Logo />
-            ZParty
+            <span>ZParty</span>
+            <button
+              className="icon fold"
+              aria-label="Скрыть каналы"
+              title="Скрыть каналы"
+              onClick={() => collapse(true)}
+            >
+              <PanelLeft />
+            </button>
           </div>
           <div className="channelList">
             <div className="groupTitle">
-              Голосовые каналы
+              Каналы
               <button
                 className="icon"
                 title="Создать канал"
@@ -645,22 +844,6 @@ function App() {
               Войти по коду
             </button>
           </div>
-          {room && (
-            <div className="connection">
-              <div>
-                <b>
-                  <Signal />
-                  Подключено
-                </b>
-                <small>
-                  {local.mic && prefs.ptt ? (local.mic.enabled ? 'В эфире' : prefs.hotkey) : room.title}
-                </small>
-              </div>
-              <button className="icon" onClick={disconnect} title="Отключиться">
-                <PhoneOff />
-              </button>
-            </div>
-          )}
           <div className="profileBar">
             <button
               className="me"
@@ -672,22 +855,15 @@ function App() {
               <span>{nick}</span>
             </button>
             <button
-              className={'icon ' + (!local.mic ? 'muted' : '')}
-              disabled={!room}
-              aria-label="Микрофон"
-              title={local.mic ? 'Выключить микрофон' : 'Включить микрофон'}
-              onClick={() => toggle('mic')}
+              className="icon"
+              aria-label={dark ? 'Светлая тема' : 'Тёмная тема'}
+              title={dark ? 'Светлая тема' : 'Тёмная тема'}
+              onClick={() => {
+                setDark(!dark)
+                localStorage.setItem('zparty.dark', JSON.stringify(!dark))
+              }}
             >
-              {local.mic ? <Mic /> : <MicOff />}
-            </button>
-            <button
-              className={'icon ' + (deaf ? 'muted' : '')}
-              disabled={!room}
-              title={deaf ? 'Включить звук' : 'Выключить звук'}
-              aria-label="Звук"
-              onClick={() => setDeaf(!deaf)}
-            >
-              {deaf ? <HeadphoneOff /> : <Headphones />}
+              {dark ? <Sun /> : <Moon />}
             </button>
             <button
               className="icon"
@@ -701,8 +877,31 @@ function App() {
         </section>
         <section className="content">
           <header>
+            {collapsed && (
+              <button
+                className="icon unfold"
+                title="Показать каналы"
+                aria-label="Показать каналы"
+                onClick={() => collapse(false)}
+              >
+                <PanelLeft />
+              </button>
+            )}
             <div className="roomName">
-              <Current />
+              {room ? (
+                <span
+                  className="led"
+                  title={
+                    local.mic && prefs.ptt
+                      ? local.mic.enabled
+                        ? 'В эфире'
+                        : prefs.hotkey
+                      : 'Подключено'
+                  }
+                />
+              ) : (
+                <Current />
+              )}
               <b>{activeChannel.title}</b>
               {room?.protected && <LockKeyhole />}
             </div>
@@ -714,9 +913,9 @@ function App() {
             )}
             {room && (
               <>
-                <span className="count">
+                <span className="count" title="Участники">
                   <Users />
-                  {members.length} / 6
+                  {members.length}
                 </span>
                 <button className="invite" onClick={() => (setNotice(''), setModal('invite'))}>
                   <UserPlus />
@@ -725,30 +924,29 @@ function App() {
                 <LayoutSwitch focused={focused} select={changeLayout} />
                 <button
                   aria-label="Чат"
-                  title="Чат канала"
+                  aria-expanded={chat}
+                  title={unread ? 'Новых сообщений: ' + unread : 'Чат канала'}
                   className={'icon ' + (chat ? 'lit ' : '') + (unread ? 'unread' : '')}
                   onClick={toggleChat}
                 >
                   <MessageSquare />
+                  {!!unread && !chat && <span className="badge">{unread > 99 ? '99+' : unread}</span>}
                 </button>
               </>
             )}
           </header>
           {!room ? (
-            <main className="standby">
-              <ChannelMark />
-              <h1>{activeChannel.title}</h1>
-              <div className="entry">
-                <button className="primary" onClick={() => connect(activeChannel)}>
-                  <Headphones />
-                  Подключиться
-                </button>
-                <button onClick={join}>
-                  <DoorOpen />
-                  Войти по коду
-                </button>
-              </div>
-            </main>
+            !busy && (
+              <Lobby
+                prefs={prefs}
+                nick={nick}
+                identity={identity}
+                info={info}
+                settings={() => setModal('settings')}
+                saveName={(name) => setPrefs((old) => ({ ...old, name }))}
+                connect={(name, tracks) => connect(activeChannel, name, '', tracks)}
+              />
+            )
           ) : (
             <main className="call">
               <div className="meeting">
@@ -767,9 +965,11 @@ function App() {
                   className={'people ' + (focused ? 'focus' : 'grid')}
                   style={{ '--thumbs': Math.max(1, tileCount - 1) } as CSSProperties}
                 >
-                  {main && screenTrack && (
+                  {viewed && main && screenTrack && (
                     <Screen
                       key={main.streams.screen}
+                      volume={levels[feedKey(viewed)] ?? 1}
+                      adjust={(value) => setLevels((old) => ({ ...old, [feedKey(viewed)]: value }))}
                       track={screenTrack}
                       featured={target === 'screen'}
                       focus={() => focusTile('screen')}
@@ -853,8 +1053,10 @@ function App() {
                         )}
                         <div className="who">
                           {m.active.includes('mic') ? <Mic /> : <MicOff />}
-                          {m.name}
-                          {mine ? ' (вы)' : ''}
+                          <span>
+                            {m.name}
+                            {mine ? ' (вы)' : ''}
+                          </span>
                           {m.active.includes('music') && <Music2 />}
                           {m.active.includes('screen') && <Monitor />}
                         </div>
@@ -867,77 +1069,136 @@ function App() {
                   })}
                 </div>
                 <footer>
-                  <button className={local.camera ? 'on' : ''} onClick={() => toggle('camera')}>
-                    {local.camera ? <Video /> : <VideoOff />}Камера
-                  </button>
-                  <button
-                    className={local.screen ? 'on' : ''}
-                    onClick={screen}
-                    title={
-                      local.screen
-                        ? 'Остановить трансляцию'
-                        : 'Показать игру, окно приложения или весь экран'
-                    }
-                  >
-                    <MonitorUp />
-                    {local.screen ? 'Остановить' : 'Трансляция'}
-                  </button>
-                  {local.screen && (
+                  <div className="dock">
                     <button
-                      className="gear"
-                      onClick={() => setModal('quality')}
-                      aria-label="Качество трансляции"
-                      title="Качество трансляции"
+                      className={'icon ' + (!local.mic ? 'muted' : '')}
+                      disabled={!room}
+                      aria-pressed={!!local.mic}
+                      aria-label="Микрофон"
+                      title={local.mic ? 'Выключить микрофон' : 'Включить микрофон'}
+                      onClick={() => toggle('mic')}
                     >
-                      <Settings2 />
+                      {local.mic ? <Mic /> : <MicOff />}
                     </button>
-                  )}
-                  <button className={local.music ? 'on' : ''} onClick={() => toggle('music')}>
-                    <AudioLines />
-                    {local.music ? 'Стоп · DAW' : 'Музыка'}
-                  </button>
-                  <button
-                    className="danger"
-                    onClick={disconnect}
-                    aria-label="Выйти"
-                    title="Выйти из канала"
-                  >
-                    <PhoneOff />
-                  </button>
+                    <button
+                      className={'icon ' + (deaf ? 'muted' : '')}
+                      disabled={!room}
+                      title={deaf ? 'Включить звук' : 'Выключить звук'}
+                      aria-label="Звук"
+                      aria-pressed={!deaf}
+                      onClick={() => setDeaf(!deaf)}
+                    >
+                      {deaf ? <HeadphoneOff /> : <Headphones />}
+                    </button>
+
+                    <button
+                      className={'icon ' + (local.camera ? 'on' : '')}
+                      onClick={() => toggle('camera')}
+                      aria-label="Камера"
+                      aria-pressed={!!local.camera}
+                      title={local.camera ? 'Выключить камеру' : 'Включить камеру'}
+                    >
+                      {local.camera ? <Video /> : <VideoOff />}
+                    </button>
+                    <i className="dockRule" />
+                    <button
+                      aria-label={local.screen ? 'Остановить' : 'Трансляция'}
+                      className={local.screen ? 'on' : ''}
+                      onClick={screen}
+                      title={
+                        local.screen
+                          ? 'Остановить трансляцию'
+                          : 'Показать игру, окно приложения или весь экран'
+                      }
+                    >
+                      <MonitorUp />
+                      <span>{local.screen ? 'Остановить' : 'Трансляция'}</span>
+                    </button>
+                    {local.screen && (
+                      <button
+                        className="gear"
+                        onClick={() => setModal('quality')}
+                        aria-label="Качество трансляции"
+                        title="Качество трансляции"
+                      >
+                        <Settings2 />
+                      </button>
+                    )}
+                    <button
+                      aria-label={local.music ? 'Стоп · DAW' : 'Музыка'}
+                      title={
+                        local.music ? 'Остановить музыкальный эфир' : 'Транслировать музыку или DAW'
+                      }
+                      className={local.music ? 'on' : ''}
+                      onClick={() => toggle('music')}
+                    >
+                      <AudioLines />
+                      <span>{local.music ? 'Стоп · DAW' : 'Музыка'}</span>
+                    </button>
+                    <button
+                      className="danger"
+                      onClick={disconnect}
+                      aria-label="Выйти"
+                      title="Выйти из канала"
+                    >
+                      <PhoneOff />
+                    </button>
+                  </div>
                 </footer>
               </div>
               {chat && (
                 <aside>
                   <div className="row">
-                    <h3>Чат канала</h3>
+                    <h3>Чат</h3>
                     <button className="icon" title="Скрыть чат" onClick={toggleChat}>
                       <X />
                     </button>
                   </div>
-                  <div className="messages">
+                  <div
+                    className="messages"
+                    onScroll={(e) => {
+                      const el = e.currentTarget
+                      following.current = el.scrollHeight - el.scrollTop - el.clientHeight < 38
+                      if (following.current && unread) setUnread(0)
+                    }}
+                  >
                     {!messages.length && (
                       <div className="noMessages">
                         <MessageSquare />
                         <span>Пока нет сообщений</span>
                       </div>
                     )}
-                    {messages.map((m, i) => (
-                      <article key={i}>
-                        <Avatar person={m} />
-                        <div>
-                          <b>{m.name}</b>
-                          <time>
-                            {new Date(m.time).toLocaleTimeString('ru-RU', {
-                              hour: '2-digit',
-                              minute: '2-digit',
-                            })}
-                          </time>
-                          <MessageBody body={m.body} gif={m.gif} />
-                        </div>
-                      </article>
-                    ))}
+                    {messages.map((m, i) => {
+                      const prev = messages[i - 1]
+                      const grouped =
+                        prev?.author === m.author && prev.name === m.name && m.time - prev.time < 120000
+                      return (
+                        <article className={grouped ? 'followup' : ''} key={m.time + ':' + i}>
+                          {!grouped && <Avatar person={m} />}
+                          <div>
+                            {!grouped && (
+                              <>
+                                <b>{m.name}</b>
+                                <time>
+                                  {new Date(m.time).toLocaleTimeString('ru-RU', {
+                                    hour: '2-digit',
+                                    minute: '2-digit',
+                                  })}
+                                </time>
+                              </>
+                            )}
+                            <MessageBody body={m.body} gif={m.gif} />
+                          </div>
+                        </article>
+                      )
+                    })}
                     <div ref={end} />
                   </div>
+                  {!!unread && (
+                    <button className="jumpLatest" onClick={latest}>
+                      <ArrowDown /> Новые сообщения · {unread}
+                    </button>
+                  )}
                   <Composer
                     draft={draft}
                     edit={setDraft}

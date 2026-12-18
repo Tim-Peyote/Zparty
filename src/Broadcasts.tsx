@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { AudioLines, Monitor, Users, Volume2, VolumeX } from 'lucide-react'
+import { AudioLines, Monitor, Square, Users, Volume2, VolumeX, X } from 'lucide-react'
 import type { Broadcast, Member } from './rtc'
 import { surfaceName } from './stream'
 import { audioSettings } from './media'
@@ -41,18 +41,32 @@ export function Broadcasts({
           own = m.id === self,
           music = slot === 'music',
           active = watching.includes(key)
+        const compact = feeds.length > 1
+        const title = music ? 'Музыка' : surfaceName(m.surface)
+        const label = own
+          ? 'Завершить'
+          : active
+            ? music
+              ? 'Не слушать'
+              : 'Не смотреть'
+            : music
+              ? 'Слушать'
+              : 'Смотреть'
+        const stop = compact && (own || active)
         return (
-          <div className="feed" key={key}>
+          <div className="feed" data-active={active || own} key={key}>
             {music ? <AudioLines /> : <Monitor />}
-            <b>{own ? 'Вы' : m.name}</b>
-            <span>{music ? 'Музыка' : surfaceName(m.surface)}</span>
+            <div className="feedTitle">
+              <b>{own ? 'Вы' : m.name}</b>
+              <span title={title}>{compact && !music && m.surface === 'window' ? 'Окно' : title}</span>
+            </div>
             {!music && !m.active.includes('system') && (
               <span className="silent" title="Показ без звука">
                 <VolumeX />
                 Без звука
               </span>
             )}
-            <strong>В ЭФИРЕ</strong>
+
             {own ? (
               <span title={music ? 'Слушатели' : 'Зрители'}>
                 <Users />
@@ -61,7 +75,7 @@ export function Broadcasts({
             ) : (
               active &&
               (music || m.active.includes('system')) && (
-                <label className="feedVolume">
+                <label className="feedVolume" title="Громкость эфира">
                   <Volume2 />
                   <input
                     aria-label={'Громкость эфира ' + m.name}
@@ -75,16 +89,13 @@ export function Broadcasts({
                 </label>
               )
             )}
-            <button onClick={() => toggle(f)} className={own || active ? '' : 'primary'}>
-              {own
-                ? 'Завершить'
-                : active
-                  ? music
-                    ? 'Не слушать'
-                    : 'Не смотреть'
-                  : music
-                    ? 'Слушать'
-                    : 'Смотреть'}
+            <button
+              onClick={() => toggle(f)}
+              title={label}
+              aria-label={label}
+              className={stop ? 'feedStop' : own || active ? '' : 'primary'}
+            >
+              {stop ? own ? <Square size={13} fill="currentColor" /> : <X size={15} /> : label}
             </button>
           </div>
         )
@@ -119,7 +130,9 @@ export function MusicPicker({ input, start }: { input: string; start: (id: strin
   }, [request])
   async function allow() {
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: audioSettings('', true, false) })
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: audioSettings('', true, false),
+      })
       stream.getTracks().forEach((t) => t.stop())
       setRequest(!request)
       setError('')

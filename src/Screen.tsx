@@ -310,7 +310,11 @@ export function Screen({
   name,
   source,
   sound,
+  volume,
+  adjust,
 }: {
+  volume: number
+  adjust: (value: number) => void
   track: MediaStreamTrack
   featured: boolean
   focus: () => void
@@ -320,6 +324,18 @@ export function Screen({
 }) {
   const ref = useRef<HTMLVideoElement>(null)
   const [full, fullscreen] = useState(false)
+  const [idle, hide] = useState(false)
+  const timer = useRef<number | undefined>(undefined)
+  const beforeMute = useRef(1)
+  function reveal() {
+    hide(false)
+    clearTimeout(timer.current)
+    timer.current = window.setTimeout(() => hide(true), 2200)
+  }
+  useEffect(() => {
+    reveal()
+    return () => clearTimeout(timer.current)
+  }, [full, featured])
   const [stats, set] = useState('')
   const [blocked, setBlocked] = useState(false)
   useEffect(() => {
@@ -362,7 +378,12 @@ export function Screen({
     else (video as HTMLVideoElement & { webkitEnterFullscreen?: () => void }).webkitEnterFullscreen?.()
   }
   return (
-    <div className={'stage' + (featured ? ' featured' : '')}>
+    <div
+      className={'stage' + (featured ? ' featured' : '') + (idle ? ' idle' : '')}
+      onPointerMove={reveal}
+      onPointerDown={reveal}
+      onFocus={reveal}
+    >
       <video
         ref={ref}
         autoPlay
@@ -383,8 +404,35 @@ export function Screen({
           Воспроизвести
         </button>
       )}
+      {full && sound && (
+        <div className="stageAudio">
+          <button
+            className="icon"
+            aria-label={volume ? 'Заглушить трансляцию' : 'Вернуть звук трансляции'}
+            onClick={() => {
+              if (volume) beforeMute.current = volume
+              adjust(volume ? 0 : beforeMute.current)
+              reveal()
+            }}
+          >
+            {volume ? <Volume2 /> : <VolumeX />}
+          </button>
+          <input
+            type="range"
+            min="0"
+            max="1"
+            step=".01"
+            value={volume}
+            aria-label="Громкость трансляции"
+            onChange={(event) => {
+              adjust(+event.target.value)
+              reveal()
+            }}
+          />
+        </div>
+      )}
       <button
-        className="icon"
+        className="icon expandVideo"
         title={full ? 'Выйти из полноэкранного режима' : 'На весь экран'}
         onClick={toggle}
       >

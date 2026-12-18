@@ -47,8 +47,38 @@ export function PinTile({
 
 // Read positions only when the viewer changes the layout. Animate the same
 // video elements so switching focus does not interrupt playback or audio.
-export function useTileMotion(target: string, layout: Layout) {
+export function useTileMotion(target: string, layout: Layout, count: number) {
   const gallery = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const root = gallery.current
+    if (!root || !count) return
+    function fit() {
+      if (!root) return
+      const w = root.clientWidth,
+        h = root.clientHeight
+      let columns = Math.max(
+        1,
+        Math.min(
+          count,
+          Math.floor(w / 148),
+          Math.round(Math.sqrt((count * w) / (Math.max(1, h) * 1.44))),
+        ),
+      )
+      if (count === 3 && w < 2.5 * h) columns = 2
+      const rows = Math.ceil(count / columns)
+      const gap = 8
+      root.style.setProperty('--tile-width', (w - gap * (columns - 1)) / columns - 0.1 + 'px')
+      root.style.setProperty(
+        '--tile-height',
+        Math.max(w < 500 ? 88 : 110, (h - gap * (rows - 1)) / rows - 0.1) + 'px',
+      )
+      root.style.setProperty('--frame', w + 'px')
+    }
+    fit()
+    const observer = new ResizeObserver(fit)
+    observer.observe(root)
+    return () => observer.disconnect()
+  }, [count])
   const before = useRef(new Map<HTMLElement, DOMRect>())
   const remember = () => {
     const root = gallery.current
@@ -59,6 +89,7 @@ export function useTileMotion(target: string, layout: Layout) {
     }
   }
   useLayoutEffect(() => {
+    if (gallery.current) gallery.current.scrollTo(0, 0)
     const next = Array.from(before.current, ([tile, old]) => ({
       tile,
       old,

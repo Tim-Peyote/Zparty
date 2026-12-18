@@ -5,7 +5,7 @@ import { once } from 'node:events'
 import { chromium } from 'playwright'
 import { createServer } from 'vite'
 
-test('three clients, opt-in screen and music in a regular channel', { timeout: 100000 }, async (t) => {
+test('opt-in screen and music, then eight clients in one channel', { timeout: 135000 }, async (t) => {
   const peer = fork(new URL('./peer.mjs', import.meta.url))
   t.after(() => peer.kill())
   const [port] = await once(peer, 'message')
@@ -72,6 +72,30 @@ test('three clients, opt-in screen and music in a regular channel', { timeout: 1
   const click = (p, name) => button(p, name).click()
   const host = await client()
   if (process.env.SHOTS) await host.screenshot({ animations: 'disabled', path: '/tmp/zparty-home.png' })
+  const preview = await client()
+  await preview.getByLabel('Имя в канале').fill('Лена')
+  await click(preview, 'Микрофон при входе')
+  await click(preview, 'Камера при входе')
+  await preview.waitForFunction(() => document.querySelector('.selfView video')?.videoWidth > 0)
+  assert.ok(
+    await preview.evaluate(() =>
+      window.pcs.every(
+        (pc) => !pc.remoteDescription && pc.getSenders().every((sender) => !sender.track),
+      ),
+    ),
+  )
+  await preview.evaluate(() => {
+    window.previewCam = document.querySelector('.selfView video').srcObject.getVideoTracks()[0]
+  })
+  await click(preview, 'Подключиться')
+  await preview.locator('.person').filter({ hasText: 'Лена' }).waitFor()
+  await preview.waitForFunction(
+    () => document.querySelector('.person video')?.srcObject?.getVideoTracks()[0] === window.previewCam,
+  )
+  assert.equal(await button(preview, 'Микрофон').getAttribute('aria-pressed'), 'true')
+  await click(preview, 'Выйти')
+  await preview.waitForFunction(() => window.previewCam.readyState === 'ended')
+  await preview.close()
   await click(host, 'Войти в аккаунт')
   await click(host, 'Регистрация')
   await host.getByLabel('Отображаемое имя').fill('Артём')
@@ -115,7 +139,7 @@ test('three clients, opt-in screen and music in a regular channel', { timeout: 1
   }
   const guest = await join('Маша')
   const third = await join('Саша')
-  await host.getByText('3 / 6').waitFor()
+  await host.locator('.count').filter({ hasText: /^3$/ }).waitFor()
   await guest.locator('.memberList [title^="@soundtest"]').waitFor()
   await click(host, 'Профиль')
   await host.getByLabel('Отображаемое имя').fill('Арт')
@@ -160,11 +184,9 @@ test('three clients, opt-in screen and music in a regular channel', { timeout: 1
   assert.equal(await button(third, 'Сетка').getAttribute('aria-pressed'), 'true')
   await click(guest, 'Сетка')
   for (const p of [host, guest, third])
-    await p.waitForFunction(
-      () =>
-        window.pcs.filter(
-          (pc) => pc.getTransceivers().length === 5 && pc.connectionState === 'connected',
-        ).length === 2,
+    assert.equal(
+      await p.evaluate(() => window.pcs.filter((pc) => pc.getTransceivers().length > 0).length),
+      0,
     )
   const sending = (p, slot, count) =>
     p.waitForFunction(
@@ -222,6 +244,13 @@ test('three clients, opt-in screen and music in a regular channel', { timeout: 1
   })
   await click(guest, 'Фокус')
   await guest.locator('.stage.featured').waitFor()
+  await guest.locator('.stage').hover()
+  await guest.getByTitle('На весь экран').click()
+  await click(guest, 'Заглушить трансляцию')
+  assert.equal(await guest.getByLabel('Громкость трансляции').inputValue(), '0')
+  await click(guest, 'Вернуть звук трансляции')
+  assert.equal(await guest.getByLabel('Громкость трансляции').inputValue(), '1')
+  await guest.getByTitle('Выйти из полноэкранного режима').click()
   await click(guest, 'Закрепить Арт')
   await guest.locator('.person.featured').filter({ hasText: 'Арт' }).waitFor()
   await click(guest, 'Закрепить экран')
@@ -319,6 +348,9 @@ test('three clients, opt-in screen and music in a regular channel', { timeout: 1
     () =>
       [...document.querySelectorAll('video[hidden]')].filter((el) => el.currentTime > 0).length === 2,
   )
+  await third.waitForFunction(() =>
+    window.pcs.some((pc) => pc.getTransceivers()[1]?.receiver.track.muted === false),
+  )
   await third.evaluate(async () => {
     const receiver = window.pcs
       .map((pc) => pc.getTransceivers()[1]?.receiver)
@@ -386,12 +418,27 @@ test('three clients, opt-in screen and music in a regular channel', { timeout: 1
   await click(guest, 'Смотреть')
   await sending(host, 3, 1)
   await sending(host, 4, 0)
+  // The eighth participant must be able to join, chat and subscribe to an existing stream.
+  const listeners = []
+  for (const name of ['Иван', 'Крис', 'Борис', 'Лена', 'Нина']) listeners.push(await join(name))
+  const eighth = listeners.at(-1)
+  await host.locator('.count').filter({ hasText: /^8$/ }).waitFor()
+  await eighth.getByPlaceholder('Сообщение').fill('От восьмого')
+  await click(eighth, 'Отправить')
+  await guest.getByText('От восьмого').waitFor()
+  await click(eighth, 'Смотреть')
+  await eighth.waitForFunction(() => document.querySelector('.stage video')?.videoWidth > 0)
+  await host.getByTitle('Зрители').filter({ hasText: /^2$/ }).waitFor()
+  await click(eighth, 'Сетка')
+  await eighth.locator('.people[data-count="9"]').waitFor()
+  for (const listener of listeners) await click(listener, 'Выйти')
+  await host.locator('.count').filter({ hasText: /^3$/ }).waitFor()
   await click(host, 'Остановить')
   await guest.locator('.stage').waitFor({ state: 'hidden' })
   await click(guest, 'Закрепить Саша')
   await click(third, 'Выйти')
   await guest.locator('.person.featured').filter({ hasText: 'Арт' }).waitFor()
-  await host.getByText('2 / 6').waitFor()
+  await host.locator('.count').filter({ hasText: /^2$/ }).waitFor()
   await click(host, 'Выйти')
   await click(host, 'Закрыть для всех')
   await button(guest, 'Создать канал').waitFor()
