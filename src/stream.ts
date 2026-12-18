@@ -5,8 +5,9 @@ export function displayOptions(p: Quality, sound: boolean): DisplayMediaStreamOp
   const width = Math.round((p.resolution * 16) / 9)
   return {
     video: {
-      width: { ideal: width, max: width },
-      height: { ideal: p.resolution, max: p.resolution },
+      ...(p.resolution
+        ? { width: { ideal: width, max: width }, height: { ideal: p.resolution, max: p.resolution } }
+        : {}),
       frameRate: { ideal: p.fps, max: p.fps },
     },
     audio: sound
@@ -23,7 +24,9 @@ export function displayOptions(p: Quality, sound: boolean): DisplayMediaStreamOp
   } as DisplayMediaStreamOptions
 }
 export function attachQuality(track: MediaStreamTrack, p: Quality) {
-  quality.set(track, { resolution: p.resolution, fps: p.fps })
+  const { width = 0, height = 0 } = track.getSettings()
+  const original = Math.max(height, (width * 9) / 16)
+  quality.set(track, { resolution: p.resolution || original || 2160, fps: p.fps })
 }
 export function bitrateLimit({ resolution, fps }: Quality) {
   // Ceiling per subscriber, in bits/s. Congestion control can send less.
@@ -69,4 +72,26 @@ export async function changeQuality(track: MediaStreamTrack, p: Quality) {
   const constraints = displayOptions(p, false).video as MediaTrackConstraints
   await track.applyConstraints(constraints)
   attachQuality(track, p)
+}
+
+// WebKit reports zero decoded frames through getVideoPlaybackQuality for
+// incoming WebRTC tracks. Read the actual receiver counters on that platform.
+const receivers = new WeakMap<MediaStreamTrack, RTCRtpReceiver>()
+export function bindScreen(track: MediaStreamTrack, receiver: RTCRtpReceiver) {
+  receivers.set(track, receiver)
+}
+export async function receiverFps(track: MediaStreamTrack) {
+  const receiver = receivers.get(track)
+  if (!receiver?.getStats) return
+  try {
+    const stats = await receiver.getStats()
+    let fps: number | undefined
+    stats.forEach((r) => {
+      if (r.type === 'inbound-rtp' && r.kind === 'video' && Number.isFinite(r.framesPerSecond))
+        fps = Math.round(r.framesPerSecond)
+    })
+    return fps
+  } catch {
+    return
+  }
 }

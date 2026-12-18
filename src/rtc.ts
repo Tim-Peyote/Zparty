@@ -1,7 +1,9 @@
-import { tuneVideo } from './stream'
+import { validGif } from './gifs'
+import { tuneVideo, bindScreen } from './stream'
 import {
   roomSecret,
   profile,
+  palette,
   signProfile,
   verifyProfile,
   type User,
@@ -11,6 +13,7 @@ import {
 import { digest, admission } from './native'
 import Peer, { util, type DataConnection, type PeerOptions } from 'peerjs'
 
+export const micReceivers = new WeakMap<MediaStreamTrack, RTCRtpReceiver>()
 export const slots = ['mic', 'music', 'camera', 'screen', 'system'] as const
 export type Slot = (typeof slots)[number]
 export type Tracks = Partial<Record<Slot, MediaStreamTrack>>
@@ -18,13 +21,13 @@ export type Broadcast = 'screen' | 'music'
 type Streams = Partial<Record<Broadcast, string>>
 export type Member = User & { id: string; active: Slot[]; streams: Streams }
 export type Room = { code: string; title: string; protected?: boolean }
-export type Message = User & { body: string; time: number }
+export type Message = User & { body: string; gif?: string; time: number }
 type Signal = { desc?: RTCSessionDescriptionInit; ice?: RTCIceCandidateInit }
 type Packet =
   | { type: 'hello'; proof: string; badge: Badge }
   | { type: 'welcome'; proof: string; title: string; badge: Badge }
   | { type: 'roster'; members: Member[] }
-  | { type: 'chat'; body: string; author?: string }
+  | { type: 'chat'; body: string; gif?: string; author?: string }
   | { type: 'active'; active: Slot[]; streams: Streams }
   | { type: 'subscribe'; to: string; from?: string; slot: Broadcast; token: string; enabled: boolean }
   | { type: 'rtc'; to: string; from?: string; signal: Signal }
@@ -79,6 +82,8 @@ class Link {
           /* optional browser hint */
         }
       }
+      if (slot === 'mic') micReceivers.set(e.track, e.receiver)
+      if (slot === 'screen') bindScreen(e.track, e.receiver)
       room.events.track(id, slot, e.track)
     }
     this.pc.onconnectionstatechange = () => {
@@ -191,7 +196,13 @@ export class Session {
   private secret = ''
   private person(): User {
     return {
-      ...profile({ ...this.user, name: this.name }),
+      ...profile({
+        ...this.user,
+        name: this.name,
+        color:
+          this.user?.color ??
+          palette[Array.from(this.name).reduce((sum, c) => sum + c.charCodeAt(0), 0) % palette.length],
+      }),
       login: this.user?.login ?? '',
       tag: this.user?.tag ?? '',
     }
@@ -352,7 +363,12 @@ export class Session {
       })
     }
     if (p.type === 'chat' && clip(p.body, 1500))
-      this.broadcast({ type: 'chat', author: from, body: clip(p.body, 1500) })
+      this.broadcast({
+        type: 'chat',
+        author: from,
+        body: clip(p.body, 1500),
+        gif: validGif(p.gif) ? p.gif : undefined,
+      })
     if (p.type === 'active' && Array.isArray(p.active)) {
       who.active = slots.filter((s) => p.active.includes(s))
       who.streams = {}
@@ -412,6 +428,7 @@ export class Session {
               login: author.login,
               tag: author.tag,
               body: clip(p.body, 1500),
+              gif: validGif(p.gif) ? p.gif : undefined,
               time: Date.now(),
             })
         }

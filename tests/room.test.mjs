@@ -57,6 +57,13 @@ test('three clients, opt-in screen and music in a regular channel', { timeout: 1
         return stream
       }
     })
+    if (!process.env.SHOTS)
+      await p.route('https://media.giphy.com/**', (route) =>
+        route.fulfill({
+          contentType: 'image/gif',
+          body: Buffer.from('R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==', 'base64'),
+        }),
+      )
     await p.goto(server.resolvedUrls.local[0])
     return p
   }
@@ -116,6 +123,40 @@ test('three clients, opt-in screen and music in a regular channel', { timeout: 1
   await guest.getByPlaceholder('Сообщение').fill('Проверка связи')
   await click(guest, 'Отправить')
   await third.getByText('Проверка связи').waitFor()
+  const draft = guest.getByPlaceholder('Сообщение')
+  await draft.fill('Привет !')
+  await draft.evaluate((el) => el.setSelectionRange(7, 7))
+  await click(guest, 'Эмодзи')
+  assert.equal(await guest.locator('.mediaPanel input').count(), 0)
+  await click(guest, '😎')
+  assert.equal(await draft.inputValue(), 'Привет 😎!')
+  await guest.keyboard.press('Escape')
+  await click(guest, 'Эмодзи')
+  await guest.getByText('Недавние', { exact: true }).waitFor()
+  if (process.env.SHOTS) await guest.screenshot({ path: '/tmp/zparty-emoji.png' })
+  await guest.keyboard.press('Escape')
+  await draft.press('Enter')
+  await third.getByText('Привет 😎!').waitFor()
+  await draft.fill('Черновик')
+  await click(guest, 'GIF')
+  const search = guest.getByLabel('Поиск GIF')
+  await search.fill('кот')
+  await guest.waitForFunction(() => document.querySelector('.gifList img')?.naturalWidth > 0)
+  if (process.env.SHOTS) await guest.screenshot({ path: '/tmp/zparty-gif.png' })
+  await click(guest, 'Кот')
+  await third.waitForFunction(() => document.querySelector('article .chatGif')?.naturalWidth > 0)
+  assert.equal(
+    await third.locator('.chatGif').getAttribute('src'),
+    'https://media.giphy.com/media/mlvseq9yvZhba/200.gif',
+  )
+  assert.equal(await draft.inputValue(), 'Черновик')
+  await draft.fill('')
+  await click(guest, 'Фокус')
+  await guest.locator('.person.featured').filter({ hasText: 'Арт' }).waitFor()
+  await click(guest, 'Закрепить Саша')
+  await guest.locator('.person.featured').filter({ hasText: 'Саша' }).waitFor()
+  assert.equal(await button(third, 'Сетка').getAttribute('aria-pressed'), 'true')
+  await click(guest, 'Сетка')
   for (const p of [host, guest, third])
     await p.waitForFunction(
       () =>
@@ -168,6 +209,25 @@ test('three clients, opt-in screen and music in a regular channel', { timeout: 1
   await sending(host, 3, 1)
   await sending(host, 4, 1)
   assert.equal(await third.locator('.stage').count(), 0)
+  await guest.locator('.people.grid .stage').waitFor()
+  await guest.evaluate(() => {
+    window.playing = [...document.querySelectorAll('.people video')].map((el) => [el, el.srcObject])
+  })
+  await click(guest, 'Фокус')
+  await guest.locator('.stage.featured').waitFor()
+  await click(guest, 'Закрепить Арт')
+  await guest.locator('.person.featured').filter({ hasText: 'Арт' }).waitFor()
+  await click(guest, 'Закрепить экран')
+  await guest.locator('.stage.featured').waitFor()
+  assert.equal(
+    await guest.evaluate(() =>
+      window.playing.every(([el, stream]) => el.isConnected && el.srcObject === stream),
+    ),
+    true,
+  )
+  assert.equal(await button(third, 'Сетка').getAttribute('aria-pressed'), 'true')
+  await sending(host, 3, 1)
+  await sending(host, 4, 1)
   async function encoding() {
     return host.evaluate(() => {
       const track = window.pcs.map((pc) => pc.getTransceivers()[3]).find((t) => t?.sender.track)
@@ -294,7 +354,9 @@ test('three clients, opt-in screen and music in a regular channel', { timeout: 1
   await sending(host, 4, 0)
   await click(host, 'Остановить')
   await guest.locator('.stage').waitFor({ state: 'hidden' })
+  await click(guest, 'Закрепить Саша')
   await click(third, 'Выйти')
+  await guest.locator('.person.featured').filter({ hasText: 'Арт' }).waitFor()
   await host.getByText('2 / 6').waitFor()
   await click(host, 'Выйти')
   await click(host, 'Закрыть для всех')

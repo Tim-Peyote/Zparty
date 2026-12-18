@@ -1,3 +1,5 @@
+import { PinTile } from './Layout'
+import { receiverFps } from './stream'
 import { useEffect, useRef, useState } from 'react'
 import { Maximize, Minimize, VolumeX } from 'lucide-react'
 import type { Preferences } from './media'
@@ -45,19 +47,22 @@ export function ScreenPicker({
     >
       <fieldset>
         <legend>Разрешение</legend>
-        <div className="segmented">
-          {[480, 720, 1080, 1440, 2160].map((n) => (
+        <div className="segmented sizes">
+          {[480, 720, 1080, 1440, 2160, 0].map((n) => (
             <button
               type="button"
               aria-pressed={p.resolution === n}
               key={n}
               onClick={() => set({ ...p, resolution: n })}
             >
-              {n}p
+              {n ? n + 'p' : 'Оригинал'}
             </button>
           ))}
         </div>
       </fieldset>
+      {p.resolution === 0 && (
+        <small>Размер исходного окна или экрана, включая широкоформатные дисплеи.</small>
+      )}
       <fieldset>
         <legend>Частота кадров</legend>
         <div className="segmented">
@@ -124,10 +129,14 @@ export function ScreenPicker({
 
 export function Screen({
   track,
+  featured,
+  focus,
   name,
   sound,
 }: {
   track: MediaStreamTrack
+  featured: boolean
+  focus: () => void
   name: string
   sound: boolean
 }) {
@@ -141,20 +150,27 @@ export function Screen({
     void video.play().catch(() => setBlocked(true))
     let frames = 0,
       at = performance.now()
-    const sample = () => {
+    let alive = true
+    const sample = async () => {
       const now = performance.now()
       const quality = video.getVideoPlaybackQuality?.()
       const drawn = quality ? quality.totalVideoFrames - quality.droppedVideoFrames : 0
-      const fps = Math.max(0, Math.round(((drawn - frames) * 1000) / (now - at)))
+      const fps =
+        drawn > 0
+          ? Math.max(0, Math.round(((drawn - frames) * 1000) / (now - at)))
+          : await receiverFps(track)
       frames = drawn
       at = now
-      if (video.videoWidth)
-        set(video.videoWidth + ' × ' + video.videoHeight + (quality ? ' · ' + fps + ' FPS' : ''))
+      if (alive && video.videoWidth)
+        set(
+          video.videoWidth + ' × ' + video.videoHeight + (fps !== undefined ? ' · ' + fps + ' FPS' : ''),
+        )
     }
     const timer = setInterval(sample, 1500)
     const update = () => fullscreen(!!document.fullscreenElement)
     document.addEventListener('fullscreenchange', update)
     return () => {
+      alive = false
       clearInterval(timer)
       document.removeEventListener('fullscreenchange', update)
       video.srcObject = null
@@ -168,8 +184,18 @@ export function Screen({
     else (video as HTMLVideoElement & { webkitEnterFullscreen?: () => void }).webkitEnterFullscreen?.()
   }
   return (
-    <div className="stage">
-      <video ref={ref} autoPlay muted playsInline onDoubleClick={toggle} />
+    <div className={'stage' + (featured ? ' featured' : '')}>
+      <video
+        ref={ref}
+        autoPlay
+        muted
+        playsInline
+        onDoubleClick={toggle}
+        onClick={() => {
+          if (!featured && !full) focus()
+        }}
+      />
+      {!full && <PinTile name="экран" selected={featured} change={focus} />}
       <b>
         {name} · Экран {!sound && <VolumeX />}
       </b>

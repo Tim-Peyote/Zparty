@@ -1,7 +1,9 @@
+import { Composer, MessageBody } from './Composer'
+import { LayoutSwitch, PinTile, type Layout } from './Layout'
 import { changeQuality } from './stream'
 import { VoiceSettings, usePushToTalk } from './Voice'
 import { Screen, ScreenPicker } from './Screen'
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode, type CSSProperties } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
   AudioLines,
@@ -20,7 +22,6 @@ import {
   Music2,
   PhoneOff,
   Plus,
-  Send,
   SettingsIcon,
   Settings2,
   Signal,
@@ -36,10 +37,10 @@ import '@fontsource-variable/inter/index.css'
 import './style.css'
 import { Broadcasts, feedKey, liveFeeds, MusicPicker, type Feed } from './Broadcasts'
 import { channels, editChannel, type Channel } from './native'
-import { Logo } from './art'
+import { ChannelMark, Logo } from './art'
 import { Account, Avatar } from './Account'
 import { profile, type Identity } from './identity'
-import { Session, type Member, type Room, type Tracks, type Message } from './rtc'
+import { Session, micReceivers, type Member, type Room, type Tracks, type Message } from './rtc'
 import { Capture, defaults, type Preferences, audioSettings } from './media'
 
 const presets: Channel[] = [{ id: 'default', title: 'Общая' }]
@@ -124,6 +125,24 @@ function Player({
   return <video ref={ref} autoPlay playsInline muted={video} hidden={!video} />
 }
 
+function VoiceActivity({ track }: { track: MediaStreamTrack }) {
+  const marker = useRef<HTMLSpanElement>(null)
+  useEffect(() => {
+    // RTP audio levels avoid opening an AudioContext per remote participant.
+    const receiver = micReceivers.get(track)
+    if (!receiver?.getSynchronizationSources) return
+    let until = 0
+    const timer = setInterval(() => {
+      const sample = receiver.getSynchronizationSources()[0]
+      const now = performance.now()
+      if (sample && now - sample.timestamp < 300 && (sample.audioLevel ?? 0) > 0.018) until = now + 320
+      marker.current?.classList.toggle('speaking', now < until)
+    }, 100)
+    return () => clearInterval(timer)
+  }, [track])
+  return <span aria-hidden="true" ref={marker} className="voiceActivity" />
+}
+
 function Meter({ track }: { track: MediaStreamTrack }) {
   const bar = useRef<HTMLDivElement>(null)
   useEffect(() => {
@@ -135,7 +154,10 @@ function Meter({ track }: { track: MediaStreamTrack }) {
     const timer = setInterval(() => {
       analyser.getFloatTimeDomainData(data)
       const level = Math.sqrt(data.reduce((n, x) => n + x * x, 0) / data.length)
-      if (bar.current) bar.current.style.width = Math.min(100, level * 500) + '%'
+      if (bar.current) {
+        bar.current.style.width = Math.min(100, level * 500) + '%'
+        bar.current.classList.toggle('speaking', level > 0.018)
+      }
     }, 60)
     return () => {
       clearInterval(timer)
@@ -298,6 +320,8 @@ function App() {
   const [deaf, setDeaf] = useState(false)
   const [notice, setNotice] = useState('')
   const [share, setShare] = useState(prefs)
+  const [layout, setLayout] = useState<Layout>('auto')
+  const [pinned, pin] = useState('')
   const [watching, setWatching] = useState<string[]>([])
   const [audience, setAudience] = useState({ screen: 0, music: 0 })
   const end = useRef<HTMLDivElement>(null)
@@ -361,6 +385,8 @@ function App() {
     setMessages([])
     setDraft('')
     setWatching([])
+    setLayout('auto')
+    pin('')
     setAudience({ screen: 0, music: 0 })
     setDeaf(false)
     setChat(window.innerWidth > 900)
@@ -397,6 +423,7 @@ function App() {
         audience: setAudience,
         roster: (list) => {
           setMembers(list)
+          pin((id) => (list.some((m) => m.id === id) ? id : ''))
           const valid = new Set(liveFeeds(list).map(feedKey))
           setWatching((prev) => prev.filter((key) => valid.has(key)))
           setRemote((prev) =>
@@ -462,6 +489,28 @@ function App() {
   const playing = (m: Member, slot: 'screen' | 'music') =>
     feeds.find((f) => f.m.id === m.id && f.slot === slot && subscribed(f))
   const main = feeds.find((f) => f.slot === 'screen' && subscribed(f))?.m
+  const screenTrack = main && get(main).screen
+  const focused = layout === 'focus' || (layout === 'auto' && !!screenTrack)
+  const target = focused
+    ? pinned ||
+      (screenTrack
+        ? 'screen'
+        : members.find((m) => m.id !== self && m.active.includes('camera'))?.id ||
+          members.find((m) => m.id !== self)?.id ||
+          self)
+    : ''
+  const tileCount = members.length + Number(!!screenTrack)
+  function changeLayout(mode: Layout) {
+    setLayout(mode)
+    pin('')
+  }
+  function focusTile(id: string) {
+    if (target === id) changeLayout('grid')
+    else {
+      setLayout('focus')
+      pin(id === 'screen' ? '' : id)
+    }
+  }
   function selectFeed(f: Feed) {
     if (f.m.id === self) {
       capture.stop(f.slot)
@@ -510,7 +559,8 @@ function App() {
     setCode('')
     setModal('join')
   }
-  const nick = members.find((m) => m.id === self)?.name ?? prefs.name
+  const me = members.find((m) => m.id === self)
+  const nick = me?.name ?? prefs.name
   return (
     <>
       <div className="workspace">
@@ -614,7 +664,7 @@ function App() {
               title={identity ? '@' + identity.login + ' · ' + identity.tag : 'Вход и регистрация'}
               onClick={() => setModal('account')}
             >
-              <Avatar person={identity ?? profile({ name: nick })} />
+              <Avatar person={identity ?? me ?? profile({ name: nick })} />
               <span>{nick}</span>
             </button>
             <button
@@ -668,6 +718,7 @@ function App() {
                   <UserPlus />
                   Пригласить
                 </button>
+                <LayoutSwitch focused={focused} select={changeLayout} />
                 <button
                   aria-label="Чат"
                   title="Чат канала"
@@ -681,9 +732,7 @@ function App() {
           </header>
           {!room ? (
             <main className="standby">
-              <div className="readyIcon">
-                <Current />
-              </div>
+              <ChannelMark />
               <h1>{activeChannel.title}</h1>
               <div className="entry">
                 <button className="primary" onClick={() => connect(activeChannel)}>
@@ -708,21 +757,46 @@ function App() {
                   volume={levels}
                   adjust={(key, value) => setLevels({ ...levels, [key]: value })}
                 />
-                {main && get(main).screen && (
-                  <Screen
-                    key={main.streams.screen}
-                    track={get(main).screen!}
-                    name={main.name}
-                    sound={main.active.includes('system')}
-                  />
-                )}
-                <div className={'people ' + (main ? 'strip' : '')}>
+                <div
+                  data-count={tileCount}
+                  className={'people ' + (focused ? 'focus' : 'grid')}
+                  style={{ '--thumbs': Math.max(1, tileCount - 1) } as CSSProperties}
+                >
+                  {main && screenTrack && (
+                    <Screen
+                      key={main.streams.screen}
+                      track={screenTrack}
+                      featured={target === 'screen'}
+                      focus={() => focusTile('screen')}
+                      name={main.name}
+                      sound={main.active.includes('system')}
+                    />
+                  )}
                   {members.map((m) => {
                     const mine = self === m.id,
                       t = get(m),
                       level = levels[m.id] ?? 1
                     return (
-                      <div className="person" key={m.id}>
+                      <div
+                        className={'person' + (target === m.id ? ' featured' : '')}
+                        key={m.id}
+                        style={{ '--tint': m.color } as CSSProperties}
+                        onClick={(e) => {
+                          if (
+                            e.target instanceof Element &&
+                            !e.target.closest('button,label,input') &&
+                            tileCount > 1
+                          )
+                            focusTile(m.id)
+                        }}
+                      >
+                        {tileCount > 1 && (
+                          <PinTile
+                            name={m.name}
+                            selected={target === m.id}
+                            change={() => focusTile(m.id)}
+                          />
+                        )}
                         {m.active.includes('camera') && t.camera ? (
                           <Player track={t.camera} video />
                         ) : (
@@ -781,6 +855,7 @@ function App() {
                         {mine && (local.music || local.mic) && (
                           <Meter track={(local.music || local.mic)!} />
                         )}
+                        {!mine && m.active.includes('mic') && t.mic && <VoiceActivity track={t.mic} />}
                       </div>
                     )
                   })}
@@ -843,31 +918,17 @@ function App() {
                               minute: '2-digit',
                             })}
                           </time>
-                          <p>{m.body}</p>
+                          <MessageBody body={m.body} gif={m.gif} />
                         </div>
                       </article>
                     ))}
                     <div ref={end} />
                   </div>
-                  <form
-                    onSubmit={(e) => {
-                      e.preventDefault()
-                      if (draft.trim()) {
-                        session.current?.send({ type: 'chat', body: draft })
-                        setDraft('')
-                      }
-                    }}
-                  >
-                    <input
-                      placeholder="Сообщение"
-                      maxLength={1500}
-                      value={draft}
-                      onChange={(e) => setDraft(e.target.value)}
-                    />
-                    <button className="icon" aria-label="Отправить">
-                      <Send />
-                    </button>
-                  </form>
+                  <Composer
+                    draft={draft}
+                    edit={setDraft}
+                    send={(body, gif) => session.current?.send({ type: 'chat', body, gif })}
+                  />
                 </aside>
               )}
             </main>

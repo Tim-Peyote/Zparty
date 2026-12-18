@@ -6,3 +6,24 @@ export function Logo() {
     </svg>
   )
 }
+
+// A static channel mark. The in-call activity lights use actual microphone levels.
+export function ChannelMark() {
+  const bars = [4, 8, 4, 12, 8, 20, 10, 5, 14, 30, 18, 8, 36, 64, 28, 12, 42, 20, 9, 16, 6]
+  const wave = (
+    <svg viewBox="0 0 170 80">
+      {bars.map((h, i) => (
+        <rect key={i} x={i * 8} y={40 - h / 2} width="3" height={h} rx="1.5" opacity={(i + 1) / 36} />
+      ))}
+    </svg>
+  )
+  return (
+    <div className="channelMark" aria-hidden="true">
+      {wave}
+      <div className="readyIcon">
+        <Logo />
+      </div>
+      {wave}
+    </div>
+  )
+}
