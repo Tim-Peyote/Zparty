@@ -307,38 +307,83 @@ test('opt-in screen and music, then eight clients in one channel', { timeout: 13
   await sending(host, 4, 1)
   await guest.waitForFunction(() => document.querySelector('.stage video')?.videoWidth > 0)
   async function music(p) {
-    await click(p, 'Музыка')
-    await p.locator('dialog select').selectOption({ index: 1 })
+    await click(p, 'Пати')
+    await click(p, 'Репетиция')
+    const inputs = p.getByRole('combobox', { name: 'Инструмент или выход DAW' })
+    if (await inputs.isEnabled()) {
+      await inputs.click()
+      await p.getByRole('option').first().click()
+    }
     await click(p, 'Начать эфир')
   }
   // Two independent tones catch silent downmixes after Opus negotiation.
-  await guest.evaluate(() => {
-    const capture = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices)
-    navigator.mediaDevices.getUserMedia = async (constraints) => {
-      if (!constraints.audio?.deviceId) return capture(constraints)
-      if (
-        constraints.audio.noiseSuppression ||
-        constraints.audio.echoCancellation ||
-        constraints.audio.autoGainControl
-      )
-        throw Error('Music processing enabled')
-      const audio = new AudioContext({ sampleRate: 48000 })
-      await audio.resume()
-      const stereo = audio.createChannelMerger(2)
-      const sink = audio.createMediaStreamDestination()
-      const gain = audio.createGain()
-      gain.gain.value = 0.1
-      stereo.connect(gain).connect(sink)
-      for (const [index, hz] of [440, 880].entries()) {
-        const source = audio.createOscillator()
-        source.frequency.value = hz
-        source.connect(stereo, 0, index)
-        source.start()
+  const stereoInput = (p) =>
+    p.evaluate(() => {
+      const capture = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices)
+      navigator.mediaDevices.getUserMedia = async (constraints) => {
+        if (!constraints.audio?.deviceId) return capture(constraints)
+        if (
+          constraints.audio.noiseSuppression ||
+          constraints.audio.echoCancellation ||
+          constraints.audio.autoGainControl
+        )
+          throw Error('Music processing enabled')
+        const audio = new AudioContext({ sampleRate: 48000 })
+        await audio.resume()
+        const stereo = audio.createChannelMerger(2)
+        const sink = audio.createMediaStreamDestination()
+        const gain = audio.createGain()
+        gain.gain.value = 0.1
+        stereo.connect(gain).connect(sink)
+        for (const [index, hz] of [440, 880].entries()) {
+          const source = audio.createOscillator()
+          source.frequency.value = hz
+          source.connect(stereo, 0, index)
+          source.start()
+        }
+        window.testTone = audio
+        return sink.stream
       }
-      window.testTone = audio
-      return sink.stream
-    }
-  })
+    })
+  await stereoInput(host)
+  await stereoInput(guest)
+  // One publisher, two independently subscribed clients, five live tracks.
+  await music(host)
+  await guest.locator('.memberList .liveBadge').waitFor()
+  await button(guest, 'Слушать').waitFor()
+  await sending(host, 1, 0)
+  await click(guest, 'Слушать')
+  await click(third, 'Слушать')
+  await host.getByTitle('Слушатели').filter({ hasText: /^2$/ }).waitFor()
+  await sending(host, 1, 2)
+  await guest.waitForFunction(() =>
+    window.pcs.some(
+      (pc) =>
+        pc.getTransceivers().length === 5 && pc.getTransceivers().every((t) => !t.receiver.track.muted),
+    ),
+  )
+  const voice = await host.evaluate(() =>
+    window.pcs
+      .find((pc) => pc.getTransceivers().length === 5)
+      .getTransceivers()[0]
+      .sender.track.getSettings(),
+  )
+  for (const key of ['echoCancellation', 'autoGainControl', 'noiseSuppression'])
+    assert.equal(voice[key], true)
+  if (process.env.SHOTS) await guest.screenshot({ path: '/tmp/zparty-five.png' })
+  await click(guest, 'Не слушать')
+  await sending(host, 1, 1)
+  await sending(host, 3, 1)
+  await sending(host, 4, 1)
+  await click(host, 'Камера')
+  await sending(host, 2, 0)
+  await sending(host, 1, 1)
+  await click(host, 'Камера')
+  await sending(host, 2, 2)
+  await click(host, 'Завершить пати')
+  await sending(host, 1, 0)
+  await button(third, 'Не слушать').waitFor({ state: 'hidden' })
+  await guest.waitForFunction(() => document.querySelector('.stage video')?.videoWidth > 0)
   await music(guest)
   await button(third, 'Слушать').waitFor()
   await sending(guest, 1, 0)
@@ -349,12 +394,28 @@ test('opt-in screen and music, then eight clients in one channel', { timeout: 13
       [...document.querySelectorAll('video[hidden]')].filter((el) => el.currentTime > 0).length === 2,
   )
   await third.waitForFunction(() =>
-    window.pcs.some((pc) => pc.getTransceivers()[1]?.receiver.track.muted === false),
+    window.pcs.some((pc) => {
+      const t = pc.getTransceivers()[1]?.receiver.track
+      return (
+        t &&
+        !t.muted &&
+        [...document.querySelectorAll('video[hidden]')].some((el) =>
+          el.srcObject?.getTracks().includes(t),
+        )
+      )
+    }),
   )
   await third.evaluate(async () => {
     const receiver = window.pcs
       .map((pc) => pc.getTransceivers()[1]?.receiver)
-      .find((r) => r && !r.track.muted)
+      .find(
+        (r) =>
+          r &&
+          !r.track.muted &&
+          [...document.querySelectorAll('video[hidden]')].some((el) =>
+            el.srcObject?.getTracks().includes(r.track),
+          ),
+      )
     const audio = new AudioContext({ sampleRate: 48000 })
     await audio.resume()
     const source = audio.createMediaStreamSource(new MediaStream([receiver.track]))
@@ -377,6 +438,14 @@ test('opt-in screen and music, then eight clients in one channel', { timeout: 13
       return peak > -65 && Math.abs(frequency - [440, 880][index]) < 20
     }),
   )
+  await third.locator('.feed .signalStats').click()
+  await third
+    .locator('.networkStats dd')
+    .nth(1)
+    .filter({ hasText: /[0-9]+ мс/ })
+    .waitFor()
+  console.log('Rehearsal receiver', await third.locator('.networkStats dd').allTextContents())
+  await click(third, 'Закрыть')
   await music(third)
   await click(guest, 'Слушать')
   await sending(third, 1, 1)
@@ -390,12 +459,35 @@ test('opt-in screen and music, then eight clients in one channel', { timeout: 13
   await click(third, 'Не слушать')
   await sending(guest, 1, 0)
   await sending(third, 1, 1)
-  await click(third, 'Стоп · DAW')
+  await click(third, 'Завершить пати')
   await button(guest, 'Не слушать').waitFor({ state: 'hidden' })
   await music(third)
   await button(guest, 'Слушать').waitFor()
   await sending(third, 1, 0)
   await click(host, 'Остановить')
+  await click(guest, 'Завершить пати')
+  await click(third, 'Завершить пати')
+  await host.locator('.feed').waitFor({ state: 'detached' })
+  await click(host, 'Пати')
+  await click(host, 'Выбрать источник')
+  await button(guest, 'Слушать').waitFor()
+  assert.equal(await host.evaluate(() => window.lastCapture.getVideoTracks()[0].readyState), 'ended')
+  await sending(host, 1, 0)
+  await sending(host, 3, 0)
+  await click(guest, 'Слушать')
+  await sending(host, 1, 1)
+  await click(third, 'Слушать')
+  await sending(host, 1, 2)
+  await click(guest, 'Не слушать')
+  await sending(host, 1, 1)
+  await third.waitForFunction(() =>
+    [...document.querySelectorAll('video[hidden]')].some(
+      (el) => el.currentTime > 0.2 && !el.srcObject.getAudioTracks()[0].muted,
+    ),
+  )
+  await click(host, 'Завершить пати')
+  await sending(host, 1, 0)
+  await third.locator('.feed').waitFor({ state: 'detached' })
   await click(host, 'Трансляция')
   await host.evaluate(() => (window.overrideSurface = 'monitor'))
   await click(host, 'Выбрать окно')

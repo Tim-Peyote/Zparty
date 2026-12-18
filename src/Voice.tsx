@@ -1,3 +1,4 @@
+import { Choice } from './Choice'
 import { useEffect } from 'react'
 import { register, unregister } from '@tauri-apps/plugin-global-shortcut'
 import { native } from './native'
@@ -7,18 +8,7 @@ const keys = ['Control+Shift+Space', 'Control+Shift+V', 'Alt+Shift+Space', 'F8',
 export function VoiceSettings({ p, set }: { p: Preferences; set: (p: Preferences) => void }) {
   return (
     <>
-      <div className="settingRange">
-        Громкость звука <output>{Math.round(p.volume * 100)}%</output>
-        <input
-          type="range"
-          aria-label="Громкость звука"
-          min="0"
-          max="1"
-          step="0.01"
-          value={p.volume}
-          onChange={(e) => set({ ...p, volume: +e.target.value })}
-        />
-      </div>
+      <h3>Режим ввода</h3>
       <div className="choices voiceModes" role="group" aria-label="Режим ввода">
         <button type="button" aria-pressed={!p.ptt} onClick={() => set({ ...p, ptt: false })}>
           Активация голосом
@@ -29,14 +19,12 @@ export function VoiceSettings({ p, set }: { p: Preferences; set: (p: Preferences
       </div>
       {p.ptt && (
         <>
-          <label>
-            Удерживать для разговора
-            <select value={p.hotkey} onChange={(e) => set({ ...p, hotkey: e.target.value })}>
-              {keys.map((k) => (
-                <option key={k}>{k}</option>
-              ))}
-            </select>
-          </label>
+          <Choice
+            label="Удерживать для разговора"
+            options={keys.map((value) => ({ value, label: value }))}
+            value={p.hotkey}
+            change={(hotkey) => set({ ...p, hotkey })}
+          />
           <small>
             {native
               ? 'Горячая клавиша действует и во время игры.'
@@ -44,6 +32,7 @@ export function VoiceSettings({ p, set }: { p: Preferences; set: (p: Preferences
           </small>
         </>
       )}
+      <h3>Обработка голоса</h3>
       {(
         [
           ['noise', 'Шумоподавление'],

@@ -1,3 +1,4 @@
+import { Choice, audioOptions } from './Choice'
 import { native } from './native'
 import { PinTile } from './Layout'
 import { changeQuality, receiverFps, displayOptions, surfaceName, type Surface } from './stream'
@@ -214,39 +215,7 @@ export function ScreenPicker({
           </small>
         </fieldset>
       )}
-      <fieldset>
-        <legend>Разрешение</legend>
-        <div className="segmented sizes">
-          {[480, 720, 1080, 1440, 2160, 0].map((n) => (
-            <button
-              type="button"
-              aria-pressed={p.resolution === n}
-              key={n}
-              onClick={() => set({ ...p, resolution: n })}
-            >
-              {n ? n + 'p' : 'Оригинал'}
-            </button>
-          ))}
-        </div>
-      </fieldset>
-      {p.resolution === 0 && (
-        <small>Размер исходного окна или экрана, включая широкоформатные дисплеи.</small>
-      )}
-      <fieldset>
-        <legend>Частота кадров</legend>
-        <div className="segmented">
-          {[30, 60].map((n) => (
-            <button
-              type="button"
-              aria-pressed={p.fps === n}
-              key={n}
-              onClick={() => set({ ...p, fps: n })}
-            >
-              {n} FPS
-            </button>
-          ))}
-        </div>
-      </fieldset>
+      <VideoQuality p={p} set={set} />
       {!live && (
         <>
           <label className="check">
@@ -259,20 +228,15 @@ export function ScreenPicker({
           </label>
           {p.system && (
             <>
-              <label>
-                Источник звука
-                <select
-                  value={p.screenInput}
-                  onChange={(e) => set({ ...p, screenInput: e.target.value })}
-                >
-                  <option value="">Звук выбранного экрана или окна</option>
-                  {devices.map((d) => (
-                    <option key={d.deviceId} value={d.deviceId}>
-                      {d.label}
-                    </option>
-                  ))}
-                </select>
-              </label>
+              <Choice
+                label="Источник звука"
+                options={[
+                  { value: '', label: 'Звук выбранного экрана или окна' },
+                  ...audioOptions(devices),
+                ]}
+                value={p.screenInput ?? ''}
+                change={(screenInput) => set({ ...p, screenInput })}
+              />
               {!p.screenInput ? (
                 <small>Включите звук в окне выбора. Если такой опции нет, укажите loopback-вход.</small>
               ) : (
@@ -439,5 +403,46 @@ export function Screen({
         {full ? <Minimize /> : <Maximize />}
       </button>
     </div>
+  )
+}
+
+export function VideoQuality<T extends Preferences>({ p, set }: { p: T; set: (p: T) => void }) {
+  return (
+    <>
+      {' '}
+      <fieldset>
+        <legend>Разрешение</legend>
+        <div className="segmented sizes">
+          {[480, 720, 1080, 1440, 2160, 0].map((n) => (
+            <button
+              type="button"
+              aria-pressed={p.resolution === n}
+              key={n}
+              onClick={() => set({ ...p, resolution: n })}
+            >
+              {n ? n + 'p' : 'Оригинал'}
+            </button>
+          ))}
+        </div>
+      </fieldset>
+      {p.resolution === 0 && (
+        <small>Размер исходного окна или экрана, включая широкоформатные дисплеи.</small>
+      )}
+      <fieldset>
+        <legend>Частота кадров</legend>
+        <div className="segmented">
+          {[30, 60].map((n) => (
+            <button
+              type="button"
+              aria-pressed={p.fps === n}
+              key={n}
+              onClick={() => set({ ...p, fps: n })}
+            >
+              {n} FPS
+            </button>
+          ))}
+        </div>
+      </fieldset>
+    </>
   )
 }

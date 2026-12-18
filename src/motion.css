@@ -228,3 +228,59 @@ aside {
     transform: none !important;
   }
 }
+@media (prefers-reduced-motion: no-preference) {
+  :is(button:hover, button.on) .lucide-audio-lines path {
+    transform-origin: center;
+    transform-box: fill-box;
+    animation: partyBars 0.46s ease-in-out 2 alternate;
+  }
+  .lucide-audio-lines path:nth-child(even) {
+    animation-delay: -0.21s !important;
+  }
+  .lucide-audio-lines path:nth-child(3n) {
+    animation-delay: -0.12s !important;
+  }
+  button:hover .lucide-monitor-up path:nth-last-child(-n + 2) {
+    animation: liftArrow 0.48s ease-out;
+  }
+  button:hover .lucide-headphones {
+    transform: rotate(-8deg) scale(1.09);
+  }
+  button:hover .lucide-settings {
+    transform: rotate(40deg);
+  }
+  button:hover .lucide-video {
+    transform: scale(1.11);
+  }
+  button:hover .lucide-x {
+    transform: rotate(90deg);
+  }
+  :is(.quickPair, .dock, .preflight)
+    :is(.lucide-mic-off, .lucide-video-off, .lucide-headphone-off)
+    :is(line, path[d^='m2 2']) {
+    stroke-dasharray: 30;
+    animation: muteSlash 0.19s var(--snap);
+  }
+  .feed .liveBadge {
+    animation: ack 0.3s var(--snap);
+  }
+}
+@keyframes muteSlash {
+  from {
+    stroke-dashoffset: 30;
+  }
+}
+@keyframes partyBars {
+  0%,
+  100% {
+    transform: scaleY(1);
+  }
+  48% {
+    transform: scaleY(0.42);
+  }
+}
+@keyframes liftArrow {
+  45% {
+    transform: translateY(-2px);
+  }
+}

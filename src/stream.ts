@@ -23,17 +23,21 @@ function videoLimits(p: Quality, track?: MediaStreamTrack): MediaTrackConstraint
     frameRate: { ideal: p.fps, max: p.fps },
   }
 }
+// Request exclusion of this call from system captures where supported.
+export function displayAudio(): MediaTrackConstraints {
+  return {
+    channelCount: { ideal: 2 },
+    echoCancellation: false,
+    noiseSuppression: false,
+    autoGainControl: false,
+    restrictOwnAudio: true,
+    suppressLocalAudioPlayback: false,
+  } as MediaTrackConstraints
+}
 export function displayOptions(p: Quality, sound: boolean, source: Surface): DisplayMediaStreamOptions {
   return {
     video: { ...videoLimits(p), displaySurface: source },
-    audio: sound
-      ? {
-          channelCount: { ideal: 2 },
-          echoCancellation: false,
-          noiseSuppression: false,
-          autoGainControl: false,
-        }
-      : false,
+    audio: sound ? displayAudio() : false,
     monitorTypeSurfaces: source === 'monitor' ? 'include' : 'exclude',
     systemAudio: sound ? 'include' : 'exclude',
     windowAudio: sound ? 'window' : 'exclude',

@@ -1,3 +1,4 @@
+import { computerAudio } from './media'
 import { validGif } from './gifs'
 import { tuneVideo, bindScreen, preferHardware } from './stream'
 import {
@@ -13,13 +14,19 @@ import {
 import { digest, admission } from './native'
 import Peer, { util, type DataConnection, type PeerOptions } from 'peerjs'
 
-export const micReceivers = new WeakMap<MediaStreamTrack, RTCRtpReceiver>()
+export const audioReceivers = new WeakMap<MediaStreamTrack, RTCRtpReceiver>()
 export const slots = ['mic', 'music', 'camera', 'screen', 'system'] as const
 export type Slot = (typeof slots)[number]
 export type Tracks = Partial<Record<Slot, MediaStreamTrack>>
 export type Broadcast = 'screen' | 'music'
 type Streams = Partial<Record<Broadcast, string>>
-export type Member = User & { id: string; active: Slot[]; streams: Streams; surface?: string }
+export type Member = User & {
+  id: string
+  active: Slot[]
+  streams: Streams
+  surface?: string
+  computer?: boolean
+}
 export type Room = { code: string; title: string; protected?: boolean }
 export type Message = User & { author: string; body: string; gif?: string; time: number }
 type Signal = { desc?: RTCSessionDescriptionInit; ice?: RTCIceCandidateInit }
@@ -28,7 +35,7 @@ type Packet =
   | { type: 'welcome'; proof: string; title: string; badge: Badge }
   | { type: 'roster'; members: Member[] }
   | { type: 'chat'; body: string; gif?: string; author?: string }
-  | { type: 'active'; active: Slot[]; streams: Streams; surface?: string }
+  | { type: 'active'; active: Slot[]; streams: Streams; surface?: string; computer?: boolean }
   | { type: 'subscribe'; to: string; from?: string; slot: Broadcast; token: string; enabled: boolean }
   | { type: 'rtc'; to: string; from?: string; signal: Signal }
   | { type: 'denied' }
@@ -53,6 +60,22 @@ const localPort = import.meta.env.VITE_TEST_PEER_PORT
 const options: PeerOptions = {
   config,
   ...(localPort ? { host: '127.0.0.1', port: Number(localPort), secure: false } : {}),
+}
+
+// Give interactive audio priority when a camera and a high-bitrate display
+// compete for the same uplink. The engine retains its congestion controller.
+async function tuneAudio(sender: RTCRtpSender, slot: Slot) {
+  const params = sender.getParameters()
+  if (!params.encodings?.length) return
+  const encoding = params.encodings[0]
+  encoding.maxBitrate = slot === 'mic' ? 64000 : 256000
+  encoding.priority = 'high'
+  encoding.networkPriority = 'high'
+  await sender.setParameters(params).catch(() => {})
+}
+async function tuneSender(sender: RTCRtpSender, slot: Slot) {
+  if (sender.track?.kind === 'video') await tuneVideo(sender, slot === 'screen')
+  else if (sender.track?.kind === 'audio') await tuneAudio(sender, slot)
 }
 
 // The host only forwards control packets. Each pair negotiates fixed media slots
@@ -81,11 +104,12 @@ class Link {
           /* optional browser hint */
         }
       }
-      if (slot === 'mic') micReceivers.set(e.track, e.receiver)
+      if (e.track.kind === 'audio') audioReceivers.set(e.track, e.receiver)
       if (slot === 'screen') bindScreen(e.track, e.receiver)
       room.events.track(id, slot, e.track)
     }
     this.pc.onconnectionstatechange = () => {
+      if (this.pc.connectionState === 'connected') void this.measure().catch(() => {})
       if (this.pc.connectionState === 'failed')
         room.events.info('Нет прямого медиасоединения. Проверьте сеть или VPN.')
     }
@@ -124,7 +148,10 @@ class Link {
         if (!opus) return section
         const fmtp = new RegExp('a=fmtp:' + opus + ' ([^\\r\\n]+)')
         section = section.replace(fmtp, '$&;stereo=1;sprop-stereo=1;maxaveragebitrate=256000')
-        if (slot === 'music' && !section.includes('a=ptime:')) section += 'a=ptime:10\r\n'
+        if (slot === 'music')
+          section = /^a=ptime:/m.test(section)
+            ? section.replace(/^a=ptime:[^\r\n]*/m, 'a=ptime:10')
+            : section + 'a=ptime:10\r\n'
         return section
       })
       .join('')
@@ -142,8 +169,7 @@ class Link {
           await preferHardware(this.transceivers[slots.indexOf('screen')])
           await this.describe(await this.pc.createAnswer())
         }
-        for (const [i, t] of this.transceivers.entries())
-          if (t.sender.track?.kind === 'video') await tuneVideo(t.sender, slots[i] === 'screen')
+        for (const [i, t] of this.transceivers.entries()) await tuneSender(t.sender, slots[i])
         for (const candidate of this.pending) await this.pc.addIceCandidate(candidate)
         this.pending = []
       } else if (s.ice) {
@@ -152,7 +178,16 @@ class Link {
       }
     })
   }
-  async sync() {
+  // A second toggle may arrive before replaceTrack resolves. Compare against
+  // the latest local sources and subscriptions only after the prior switch.
+  private switches = Promise.resolve()
+  sync() {
+    const next = this.switches.then(() => this.reconcile())
+    this.switches = next.catch(() => {})
+    return next
+  }
+  private async reconcile() {
+    if (this.pc.signalingState === 'closed') return
     await Promise.all(
       this.transceivers.map(async (t, i) => {
         const slot = slots[i]
@@ -164,7 +199,7 @@ class Link {
         }
         if (t.sender.track === track) return
         await t.sender.replaceTrack(track)
-        if (track?.kind === 'video') await tuneVideo(t.sender, slot === 'screen')
+        if (track && this.pc.remoteDescription) await tuneSender(t.sender, slot)
       }),
     )
   }
@@ -369,6 +404,7 @@ export class Session {
     if (p.type === 'active' && Array.isArray(p.active)) {
       who.active = slots.filter((s) => p.active.includes(s))
       who.surface = ['monitor', 'window', 'browser'].includes(p.surface ?? '') ? p.surface : undefined
+      who.computer = p.computer === true
       who.streams = {}
       for (const slot of ['screen', 'music'] as const)
         if (who.active.includes(slot) && clip(p.streams?.[slot], 100))
@@ -475,6 +511,7 @@ export class Session {
       type: 'active',
       streams: { screen: tracks.screen?.id, music: tracks.music?.id },
       surface: tracks.screen?.getSettings().displaySurface,
+      computer: !!tracks.music && computerAudio.has(tracks.music),
       active: slots.filter((s) => !!tracks[s]?.enabled),
     })
   }

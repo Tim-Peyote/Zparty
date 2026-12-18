@@ -2,6 +2,10 @@ import { attachQuality, type Surface } from './stream'
 import type { Slot, Tracks } from './rtc'
 
 export type Preferences = {
+  effects: boolean
+  effectVolume: number
+  notifications: boolean
+  camera: string
   name: string
   mic: string
   output: string
@@ -19,6 +23,10 @@ export type Preferences = {
   system: boolean
 }
 export const defaults: Preferences = {
+  effects: true,
+  effectVolume: 0.38,
+  notifications: true,
+  camera: '',
   name: 'Гость',
   mic: '',
   output: '',
@@ -34,6 +42,9 @@ export const defaults: Preferences = {
   system: true,
 }
 
+export function cameraSettings(camera: string) {
+  return { ...(camera ? { deviceId: { exact: camera } } : {}), height: { ideal: 720 }, frameRate: 30 }
+}
 export function audioSettings(device: string, music: boolean, noise: boolean): MediaTrackConstraints {
   return {
     ...(device ? { deviceId: { exact: device } } : {}),
@@ -46,21 +57,31 @@ export function audioSettings(device: string, music: boolean, noise: boolean): M
   } as MediaTrackConstraints
 }
 
+export const computerAudio = new WeakSet<MediaStreamTrack>()
 export class Capture {
+  private checking = false
+  private desired = false
+  monitor(on: boolean) {
+    this.checking = on
+    this.gate(this.desired)
+  }
   tracks: Tracks = {}
   private generation = 0
-  private pending = new Set<Slot>()
+  private pending = new Map<Slot, symbol>()
   constructor(
     private changed: (t: Tracks) => void,
     private notice: (s: string) => void,
   ) {}
   gate(open: boolean) {
+    this.desired = open
+    open = open && !this.checking
     const mic = this.tracks.mic
     if (!mic || mic.enabled === open) return
     mic.enabled = open
     this.changed({ ...this.tracks })
   }
   stop(slot: Slot) {
+    this.pending.delete(slot)
     this.tracks[slot]?.stop()
     delete this.tracks[slot]
     if (slot === 'screen') {
@@ -88,6 +109,7 @@ export class Capture {
       const track = devices[slot]
       if (!track || track.readyState !== 'live') continue
       this.tracks[slot] = track
+      if (slot === 'mic') this.desired = track.enabled
       track.onended = () => {
         if (this.tracks[slot] === track) this.stop(slot)
       }
@@ -100,7 +122,8 @@ export class Capture {
       return
     }
     const generation = this.generation
-    this.pending.add(slot)
+    const ticket = Symbol()
+    this.pending.set(slot, ticket)
     try {
       let stream: MediaStream
       if (slot === 'screen') {
@@ -121,9 +144,13 @@ export class Capture {
             return
           }
         }
+      } else if (slot === 'music' && display) {
+        stream = display
+        const sound = stream.getAudioTracks()[0]
+        if (sound) computerAudio.add(sound)
       } else if (slot === 'camera')
         stream = await navigator.mediaDevices.getUserMedia({
-          video: { height: { ideal: 720 }, frameRate: 30 },
+          video: cameraSettings(p.camera),
         })
       else {
         const music = slot === 'music'
@@ -138,7 +165,7 @@ export class Capture {
           },
         })
       }
-      if (generation !== this.generation) {
+      if (generation !== this.generation || this.pending.get(slot) !== ticket) {
         stream.getTracks().forEach((t) => t.stop())
         return
       }
@@ -149,7 +176,10 @@ export class Capture {
         throw Error('Missing track')
       }
       if (slot === 'music' || slot === 'mic') {
-        if (slot === 'mic') track.enabled = !p.ptt
+        if (slot === 'mic') {
+          this.desired = !p.ptt
+          track.enabled = this.desired && !this.checking
+        }
         const other = this.tracks[slot === 'mic' ? 'music' : 'mic']
         const device = track.getSettings().deviceId
         if (
@@ -202,7 +232,7 @@ export class Capture {
             : 'Нет доступа к устройству. Проверьте выбор входа и разрешения системы.',
         )
     } finally {
-      if (generation === this.generation) this.pending.delete(slot)
+      if (this.pending.get(slot) === ticket) this.pending.delete(slot)
     }
   }
 }

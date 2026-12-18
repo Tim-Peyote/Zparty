@@ -1,8 +1,9 @@
-import { useEffect, useState } from 'react'
-import { AudioLines, Monitor, Square, Users, Volume2, VolumeX, X } from 'lucide-react'
-import type { Broadcast, Member } from './rtc'
-import { surfaceName } from './stream'
-import { audioSettings } from './media'
+import { AudioStats } from './AudioStats'
+import { Choice, audioOptions, DeviceAccess, useDevices } from './Choice'
+import { useEffect, useRef, useState } from 'react'
+import { AudioLines, MonitorSpeaker, Monitor, Square, Users, Volume2, VolumeX, X } from 'lucide-react'
+import type { Broadcast, Member, Tracks } from './rtc'
+import { displayAudio, surfaceName } from './stream'
 
 export type Feed = { m: Member; slot: Broadcast; token: string }
 export function liveFeeds(members: Member[]): Feed[] {
@@ -17,6 +18,8 @@ export const feedKey = ({ m, slot, token }: Feed) => m.id + ':' + slot + ':' + t
 
 export function Broadcasts({
   feeds,
+  remote,
+  latency,
   self,
   watching,
   audience,
@@ -25,6 +28,8 @@ export function Broadcasts({
   adjust,
 }: {
   feeds: Feed[]
+  remote: Record<string, Tracks>
+  latency: Record<string, number>
   self: string
   watching: string[]
   audience: Record<Broadcast, number>
@@ -41,8 +46,9 @@ export function Broadcasts({
           own = m.id === self,
           music = slot === 'music',
           active = watching.includes(key)
+        const audio = remote[m.id]?.[music ? 'music' : 'system']
         const compact = feeds.length > 1
-        const title = music ? 'Музыка' : surfaceName(m.surface)
+        const title = music ? (m.computer ? 'Звук компьютера' : 'Репетиция') : surfaceName(m.surface)
         const label = own
           ? 'Завершить'
           : active
@@ -54,10 +60,19 @@ export function Broadcasts({
               : 'Смотреть'
         const stop = compact && (own || active)
         return (
-          <div className="feed" data-active={active || own} key={key}>
+          <div
+            className="feed"
+            data-slot={slot}
+            aria-label={m.name + ' · ' + title}
+            data-active={active || own}
+            key={key}
+          >
             {music ? <AudioLines /> : <Monitor />}
             <div className="feedTitle">
-              <b>{own ? 'Вы' : m.name}</b>
+              <div className="liveTitle">
+                <b>{own ? 'Вы' : m.name}</b>
+                <i className="liveBadge">Эфир</i>
+              </div>
               <span title={title}>{compact && !music && m.surface === 'window' ? 'Окно' : title}</span>
             </div>
             {!music && !m.active.includes('system') && (
@@ -67,6 +82,9 @@ export function Broadcasts({
               </span>
             )}
 
+            {active && audio && (music || m.active.includes('system')) && (
+              <AudioStats name={m.name + ' · ' + title} track={audio} rtt={latency[m.id]} />
+            )}
             {own ? (
               <span title={music ? 'Слушатели' : 'Зрители'}>
                 <Users />
@@ -79,6 +97,7 @@ export function Broadcasts({
                   <Volume2 />
                   <input
                     aria-label={'Громкость эфира ' + m.name}
+                    title={title}
                     type="range"
                     min="0"
                     max="1"
@@ -91,7 +110,7 @@ export function Broadcasts({
             )}
             <button
               onClick={() => toggle(f)}
-              title={label}
+              title={label + ' · ' + title}
               aria-label={label}
               className={stop ? 'feedStop' : own || active ? '' : 'primary'}
             >
@@ -104,80 +123,149 @@ export function Broadcasts({
   )
 }
 
-export function MusicPicker({ input, start }: { input: string; start: (id: string) => void }) {
-  const [devices, setDevices] = useState<MediaDeviceInfo[]>([])
+export function PartyPicker({
+  input,
+  start,
+  sharingSound,
+}: {
+  input: string
+  start: (id: string, stream?: MediaStream) => void
+  sharingSound: boolean
+}) {
+  const access = useDevices()
+  const devices = audioOptions(access.devices)
   const [choice, select] = useState(input)
-  const [error, setError] = useState('')
-  const [request, setRequest] = useState(false)
+  const [computer, mode] = useState(true)
+  const [error, report] = useState('')
+  const [pending, wait] = useState(false)
+  const active = useRef(true)
+  const current = devices.find((d) => d.value === choice)?.value || ''
+  const supported = !!navigator.mediaDevices?.getDisplayMedia
   useEffect(() => {
-    async function scan() {
-      try {
-        const list = (await navigator.mediaDevices.enumerateDevices()).filter(
-          (d) => d.kind === 'audioinput' && d.deviceId && d.deviceId !== 'default',
-        )
-        setDevices(list)
-        const loop = list.find((d) =>
-          /loopback|blackhole|cable|soundflower|virtual|vb-audio/i.test(d.label),
-        )
-        select((prev) => list.find((d) => d.deviceId === prev)?.deviceId || loop?.deviceId || '')
-      } catch {
-        setError('Не удалось получить список устройств')
-      }
+    active.current = true
+    return () => {
+      active.current = false
     }
-    void scan()
-    navigator.mediaDevices.addEventListener('devicechange', scan)
-    return () => navigator.mediaDevices.removeEventListener('devicechange', scan)
-  }, [request])
-  async function allow() {
+  }, [])
+  useEffect(() => {
+    const loop = devices.find((d) =>
+      /loopback|blackhole|cable|soundflower|virtual|vb-audio/i.test(d.label),
+    )
+    if (!current && loop) select(loop.value)
+  }, [access.devices])
+  async function pick() {
+    wait(true)
+    report('')
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        audio: audioSettings('', true, false),
+      const stream = await navigator.mediaDevices.getDisplayMedia({
+        video: { frameRate: { ideal: 1, max: 5 } },
+        audio: displayAudio(),
+        systemAudio: 'include',
+        windowAudio: 'window',
+        selfBrowserSurface: 'exclude',
+      } as DisplayMediaStreamOptions)
+      // Display capture requires video. Discard it before handing off anything to the room.
+      const audio = stream.getAudioTracks().find((t) => t.readyState === 'live')
+      stream.getTracks().forEach((t) => {
+        if (!active.current || t !== audio) t.stop()
       })
-      stream.getTracks().forEach((t) => t.stop())
-      setRequest(!request)
-      setError('')
-    } catch {
-      setError('Разрешите доступ к аудиовходам в настройках системы')
+      if (!active.current) return
+      if (!audio) {
+        report(
+          'Источник не передал звук. Включите звук при выборе вкладки или используйте Loopback в разделе «Репетиция».',
+        )
+        return
+      }
+      start('', new MediaStream([audio]))
+    } catch (e) {
+      if (active.current && !(e instanceof DOMException && e.name === 'NotAllowedError'))
+        report(
+          'Захват звука недоступен. Попробуйте вкладку в Chrome или выберите Loopback в разделе «Репетиция».',
+        )
+    } finally {
+      if (active.current) wait(false)
     }
   }
   return (
     <form
+      className="partyPicker"
       onSubmit={(e) => {
         e.preventDefault()
-        start(choice)
+        if (pending) return
+        if (computer) void pick()
+        else if (current) start(current)
       }}
     >
-      {devices.length ? (
-        <label>
-          Инструмент или выход DAW
-          <select value={choice} onChange={(e) => select(e.target.value)}>
-            <option value="">Выберите аудиовход</option>
-            {devices.map((d, i) => (
-              <option key={d.deviceId} value={d.deviceId}>
-                {d.label || 'Вход ' + (i + 1)}
-              </option>
-            ))}
-          </select>
-        </label>
-      ) : (
-        <button type="button" onClick={allow}>
-          Показать аудиовходы
+      <div className="segmented soundTabs" role="group" aria-label="Источник пати">
+        <button
+          type="button"
+          disabled={pending}
+          aria-pressed={computer}
+          onClick={() => {
+            mode(true)
+            report('')
+          }}
+        >
+          <MonitorSpeaker />
+          Звук компьютера
         </button>
-      )}
-      {error && <small className="warn">{error}</small>}
-      <small>
-        Для секвенсора направьте мастер на Loopback аудиоинтерфейса или виртуальный кабель и выберите его
-        здесь. Можно подключить инструмент напрямую через звуковую карту.
-      </small>
-      <div className="musicNote">
-        <AudioLines />
-        Стерео · без обработки микрофона
+        <button
+          type="button"
+          disabled={pending}
+          aria-pressed={!computer}
+          onClick={() => {
+            mode(false)
+            report('')
+          }}
+        >
+          <AudioLines />
+          Репетиция
+        </button>
       </div>
-      <small>
-        Участники смогут слушать вас и включать свои инструменты в этой же комнате. Используйте наушники.
-      </small>
-      <button className="primary" disabled={!choice}>
-        Начать эфир
+      {computer ? (
+        <>
+          <small>
+            {supported
+              ? 'Выберите вкладку, окно или экран и включите передачу звука. Изображение останется у вас.'
+              : 'Для звука компьютера выберите Loopback в разделе «Репетиция» или откройте ZParty в Chrome или Edge.'}
+          </small>
+          {sharingSound && (
+            <small className="warn">
+              У показа уже есть звук. Выберите другой источник, чтобы слушатели не слышали его дважды.
+            </small>
+          )}
+        </>
+      ) : (
+        <>
+          {devices.length ? (
+            <Choice
+              label="Инструмент или выход DAW"
+              options={devices}
+              placeholder="Выберите аудиовход"
+              value={current}
+              change={select}
+            />
+          ) : (
+            <DeviceAccess state={access} />
+          )}
+          <small>
+            Подключите инструмент к звуковой карте или направьте выход DAW на Loopback. Для репетиции
+            используйте наушники.
+          </small>
+          <div className="cleanAudio">
+            <AudioLines />
+            Без шумоподавления и автогромкости
+          </div>
+        </>
+      )}
+      {error && (
+        <small className="warn" role="alert">
+          {error}
+        </small>
+      )}
+      <small>Звук услышат только те, кто нажмёт «Слушать».</small>
+      <button className="primary" disabled={pending || (computer ? !supported : !current)}>
+        {computer ? (pending ? 'Выбор источника…' : 'Выбрать источник') : 'Начать эфир'}
       </button>
     </form>
   )

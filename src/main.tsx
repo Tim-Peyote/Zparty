@@ -1,15 +1,16 @@
+import { Settings } from './Settings'
+import { Choice, audioOptions, systemDevice, useDevices } from './Choice'
+import { sounds, useFeedback } from './feedback'
 import { Composer, MessageBody } from './Composer'
 import { LayoutSwitch, PinTile, useTileMotion, type Layout } from './Layout'
 import { changeQuality, surfaceName } from './stream'
-import { VoiceSettings, usePushToTalk } from './Voice'
+import { usePushToTalk } from './Voice'
 import { Screen, ScreenPicker } from './Screen'
 import { useEffect, useRef, useState, type ReactNode, type CSSProperties } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
   AudioLines,
   Copy,
-  Moon,
-  Sun,
   PanelLeft,
   ArrowRight,
   ArrowDown,
@@ -24,7 +25,6 @@ import {
   MicOff,
   Monitor,
   MonitorUp,
-  Music2,
   PhoneOff,
   Plus,
   SettingsIcon,
@@ -42,13 +42,14 @@ import '@fontsource-variable/inter/index.css'
 import './style.css'
 import './motion.css'
 import './studio.css'
-import { Broadcasts, feedKey, liveFeeds, MusicPicker, type Feed } from './Broadcasts'
+import './settings.css'
+import { Broadcasts, feedKey, liveFeeds, PartyPicker, type Feed } from './Broadcasts'
 import { channels, editChannel, type Channel } from './native'
 import { Logo } from './art'
 import { Account, Avatar } from './Account'
 import { profile, type Identity } from './identity'
-import { Session, micReceivers, type Member, type Room, type Tracks, type Message } from './rtc'
-import { Capture, defaults, type Preferences, audioSettings } from './media'
+import { Session, audioReceivers, type Member, type Room, type Tracks, type Message } from './rtc'
+import { Capture, defaults, type Preferences } from './media'
 
 const presets: Channel[] = [{ id: 'default', title: 'Общая' }]
 const webUrl = 'https://tim-peyote.github.io/Zparty/'
@@ -87,12 +88,14 @@ function Dialog({ title, close, children }: { title: string; close: () => void; 
       }}
     >
       <div className="dialogBody">
-        <div className="row">
-          <h2>{title}</h2>
-          <button className="icon" aria-label="Закрыть" onClick={close}>
-            <X />
-          </button>
-        </div>
+        {title && (
+          <div className="row">
+            <h2>{title}</h2>
+            <button className="icon" aria-label="Закрыть" onClick={close}>
+              <X />
+            </button>
+          </div>
+        )}
         {children}
       </div>
     </dialog>
@@ -136,7 +139,7 @@ function VoiceActivity({ track }: { track: MediaStreamTrack }) {
   const marker = useRef<HTMLSpanElement>(null)
   useEffect(() => {
     // RTP audio levels avoid opening an AudioContext per remote participant.
-    const receiver = micReceivers.get(track)
+    const receiver = audioReceivers.get(track)
     if (!receiver?.getSynchronizationSources) return
     let until = 0
     const timer = setInterval(() => {
@@ -183,7 +186,9 @@ function Lobby({
   nick,
   identity,
   settings,
-  info,
+  preview,
+  tracks,
+  reset,
   saveName,
   connect,
 }: {
@@ -191,13 +196,13 @@ function Lobby({
   nick: string
   identity?: Identity
   settings: () => void
-  info: (text: string) => void
+  preview: Capture
+  tracks: Tracks
+  reset: () => void
   saveName: (name: string) => void
   connect: (name: string, preview: Tracks) => void
 }) {
   const [name, rename] = useState(nick)
-  const [tracks, setTracks] = useState<Tracks>({})
-  const [preview] = useState(() => new Capture(setTracks, info))
   const [pending, wait] = useState(false)
   const active = useRef(true)
   useEffect(() => {
@@ -207,12 +212,10 @@ function Lobby({
     active.current = true
     return () => {
       active.current = false
-      preview.clear()
+      reset()
     }
   }, [preview])
-  useEffect(() => {
-    if (preview.tracks.mic) preview.stop('mic')
-  }, [prefs.mic, prefs.agc, prefs.noise, prefs.echo, prefs.ptt, preview])
+
   async function toggle(slot: 'mic' | 'camera') {
     if (tracks[slot]) return preview.stop(slot)
     wait(true)
@@ -228,7 +231,7 @@ function Lobby({
           e.preventDefault()
           if (pending) return
           const devices = preview.release()
-          setTracks({})
+          reset()
           connect(guestName, devices)
         }}
       >
@@ -306,145 +309,6 @@ function Lobby({
   )
 }
 
-function Settings({ prefs, save }: { prefs: Preferences; save: (p: Preferences) => void }) {
-  const [p, set] = useState(prefs)
-  const [musicTab, chooseMusic] = useState(false)
-  const [devices, setDevices] = useState<MediaDeviceInfo[]>([])
-  const [test, setTest] = useState<MediaStreamTrack>()
-  const [error, setError] = useState('')
-  const open = useRef(true)
-  useEffect(() => {
-    const scan = () =>
-      navigator.mediaDevices
-        .enumerateDevices()
-        .then(setDevices)
-        .catch(() => setError('Список устройств недоступен'))
-    void scan()
-    navigator.mediaDevices.addEventListener('devicechange', scan)
-    return () => {
-      open.current = false
-      navigator.mediaDevices.removeEventListener('devicechange', scan)
-    }
-  }, [])
-  useEffect(() => () => test?.stop(), [test])
-  async function check(music = false) {
-    setTest(undefined)
-    setError('')
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        audio: {
-          ...audioSettings(music ? p.music : p.mic, music, p.noise),
-          ...(!music ? { echoCancellation: p.echo, autoGainControl: p.agc } : {}),
-        },
-      })
-      const t = stream.getAudioTracks()[0]
-      if (!open.current) {
-        t.stop()
-        return
-      }
-      setTest(t)
-      setDevices(await navigator.mediaDevices.enumerateDevices())
-    } catch {
-      setError('Проверьте доступ к микрофону в настройках системы')
-    }
-  }
-  const selector = (key: 'mic' | 'music' | 'output', label: string) => (
-    <label>
-      {label}
-      <select
-        value={p[key]}
-        onChange={(e) => {
-          setTest(undefined)
-          set({ ...p, [key]: e.target.value })
-        }}
-      >
-        <option value="">{key === 'music' ? 'Не выбран' : 'Системное устройство'}</option>
-        {devices
-          .filter(
-            (d) =>
-              d.deviceId &&
-              d.kind === (key === 'output' ? 'audiooutput' : 'audioinput') &&
-              d.deviceId !== 'default',
-          )
-          .map((d, i) => (
-            <option key={d.deviceId} value={d.deviceId}>
-              {d.label || 'Устройство ' + (i + 1)}
-            </option>
-          ))}
-      </select>
-    </label>
-  )
-  return (
-    <form
-      onSubmit={(e) => {
-        e.preventDefault()
-        save({ ...p, name: p.name.trim() || 'Гость' })
-      }}
-    >
-      <div className="segmented soundTabs">
-        <button
-          type="button"
-          aria-pressed={!musicTab}
-          onClick={() => {
-            chooseMusic(false)
-            setTest(undefined)
-          }}
-        >
-          <Mic />
-          Голос
-        </button>
-        <button
-          type="button"
-          aria-pressed={musicTab}
-          onClick={() => {
-            chooseMusic(true)
-            setTest(undefined)
-          }}
-        >
-          <AudioLines />
-          Музыка и DAW
-        </button>
-      </div>
-      {musicTab ? (
-        <>
-          {selector('music', 'Вход секвенсора · стерео')}
-          <small>
-            Выберите Loopback звуковой карты или виртуальный кабель, на который направлен звук из DAW.
-            Шумоподавление и регулировка усиления отключены.
-          </small>
-        </>
-      ) : (
-        <>
-          {selector('mic', 'Микрофон')}
-          {selector('output', 'Динамики или наушники')}
-          <VoiceSettings p={p} set={set} />
-        </>
-      )}
-      <div className="row tests">
-        <button type="button" onClick={() => check(musicTab)} disabled={musicTab && !p.music}>
-          {musicTab ? <AudioLines /> : <Mic />}
-          {musicTab ? 'Проверить DAW' : 'Проверить микрофон'}
-        </button>
-      </div>
-      {test && (
-        <div className="row">
-          <Meter track={test} />
-          <button
-            type="button"
-            className="icon"
-            aria-label="Остановить проверку"
-            onClick={() => setTest(undefined)}
-          >
-            <X />
-          </button>
-        </div>
-      )}
-      {error && <small className="warn">{error}</small>}
-      <button className="primary">Сохранить</button>
-    </form>
-  )
-}
-
 function App() {
   const [prefs, setPrefs] = useState<Preferences>(() => ({ ...defaults, ...read('preferences', {}) }))
   const [dark, setDark] = useState(() =>
@@ -488,6 +352,19 @@ function App() {
   const [messages, setMessages] = useState<Message[]>([])
   const [draft, setDraft] = useState('')
   const [local, setLocal] = useState<Tracks>({})
+  const [previewTracks, setPreviewTracks] = useState<Tracks>({})
+  const [previewDevices] = useState(() => new Capture(setPreviewTracks, info))
+  const access = useDevices()
+  useEffect(() => {
+    if (local.mic || previewTracks.mic) void access.refresh()
+  }, [local.mic, previewTracks.mic])
+  const [compact, shrink] = useState(window.innerWidth <= 670)
+  useEffect(() => {
+    const sync = () => shrink(window.innerWidth <= 670)
+    window.addEventListener('resize', sync)
+    return () => window.removeEventListener('resize', sync)
+  }, [])
+
   const [remote, setRemote] = useState<Record<string, Tracks>>({})
   const [latency, setLatency] = useState<Record<string, number>>({})
   const [levels, setLevels] = useState<Record<string, number>>({})
@@ -510,6 +387,7 @@ function App() {
   function info(text: string) {
     clearTimeout(timeout.current)
     setNotice(text)
+    sounds.play(text.includes('скопирован') ? 'saved' : 'error')
     timeout.current = window.setTimeout(() => setNotice(''), 5000)
   }
   const [capture] = useState(
@@ -532,6 +410,11 @@ function App() {
   }, [])
 
   usePushToTalk(capture, local.mic, prefs, info)
+  useFeedback(prefs, room, room ? local : previewTracks, deaf, members, unread)
+  useEffect(() => {
+    if (modal === 'settings') void access.refresh()
+  }, [modal])
+
   function save(p: Preferences) {
     setPrefs(p)
     localStorage.setItem('preferences', JSON.stringify({ ...p, name: 'Гость' }))
@@ -547,7 +430,19 @@ function App() {
         )
           void capture.start('mic', p)
       }
-      if (local.music && p.music !== prefs.music) capture.stop('music')
+
+      if (local.camera && p.camera !== prefs.camera) void capture.start('camera', p)
+      if (!local.screen) setShare(p)
+    } else {
+      if (previewDevices.tracks.camera && p.camera !== prefs.camera)
+        void previewDevices.start('camera', p)
+      if (
+        previewDevices.tracks.mic &&
+        ['mic', 'noise', 'echo', 'agc', 'ptt'].some(
+          (k) => p[k as keyof Preferences] !== prefs[k as keyof Preferences],
+        )
+      )
+        void previewDevices.start('mic', p)
     }
   }
   function leave() {
@@ -616,6 +511,11 @@ function App() {
           pin((id) => (list.some((m) => m.id === id) ? id : ''))
           const valid = new Set(liveFeeds(list).map(feedKey))
           setWatching((prev) => prev.filter((key) => valid.has(key)))
+          setLevels((old) =>
+            Object.fromEntries(
+              Object.entries(old).filter(([key]) => valid.has(key) || list.some((m) => m.id === key)),
+            ),
+          )
           setRemote((prev) =>
             Object.fromEntries(Object.entries(prev).filter(([id]) => list.some((m) => m.id === id))),
           )
@@ -694,6 +594,7 @@ function App() {
   const { gallery, remember } = useTileMotion(target, layout, tileCount)
   function changeLayout(mode: Layout) {
     if (mode !== layout || pinned) remember()
+    sounds.play('switch')
     setLayout(mode)
     pin('')
   }
@@ -728,12 +629,73 @@ function App() {
       return true
     })
     update(f, enable)
+    sounds.play(enable ? 'listen' : 'quiet')
     if (enable) next.push(f)
     setWatching(next.map(feedKey))
   }
+  const currentMic = room ? local.mic : previewTracks.mic
+  const sideControls = !compact && !collapsed
+  const controls = (
+    <>
+      <div className="quickPair">
+        <button
+          className={'icon ' + (!currentMic ? 'muted' : '')}
+          aria-pressed={!!currentMic}
+          aria-label="Микрофон"
+          title={
+            currentMic
+              ? prefs.ptt && !currentMic.enabled
+                ? 'Рация · ' + prefs.hotkey
+                : 'Выключить микрофон'
+              : 'Включить микрофон'
+          }
+          data-transmitting={!!currentMic?.enabled}
+          onClick={() => {
+            if (room) toggle('mic')
+            else if (currentMic) previewDevices.stop('mic')
+            else void previewDevices.start('mic', prefs)
+          }}
+        >
+          {currentMic ? <Mic /> : <MicOff />}
+        </button>
+        {sideControls && audioOptions(access.devices).length > 0 && (
+          <Choice
+            compact
+            label="Устройство ввода"
+            value={prefs.mic}
+            options={[systemDevice, ...audioOptions(access.devices)]}
+            change={(mic) => save({ ...prefs, mic })}
+          />
+        )}
+      </div>
+      <div className="quickPair">
+        <button
+          className={'icon ' + (deaf ? 'muted' : '')}
+          title={deaf ? 'Включить звук' : 'Выключить звук'}
+          aria-label="Звук"
+          aria-pressed={!deaf}
+          onClick={() => setDeaf(!deaf)}
+        >
+          {deaf ? <HeadphoneOff /> : <Headphones />}
+        </button>
+        {sideControls &&
+          typeof HTMLMediaElement.prototype.setSinkId === 'function' &&
+          audioOptions(access.devices, 'audiooutput').length > 0 && (
+            <Choice
+              compact
+              label="Устройство вывода"
+              value={prefs.output}
+              options={[systemDevice, ...audioOptions(access.devices, 'audiooutput')]}
+              change={(output) => save({ ...prefs, output })}
+            />
+          )}
+      </div>
+    </>
+  )
   const activeChannel = room ? selected : selected.id === 'remote' ? presets[0] : selected
   const Current = Volume2
   const toggleChat = () => {
+    sounds.play('switch')
     following.current = true
     chatOpen.current = !chat
     setChat(!chat)
@@ -828,8 +790,19 @@ function App() {
                         <div key={m.id}>
                           <Avatar person={m} />
                           <span title={m.tag ? '@' + m.login + ' · ' + m.tag : 'Гость'}>{m.name}</span>
-                          {m.active.includes('screen') && <Monitor />}
-                          {m.active.includes('music') && <AudioLines />}
+                          {(m.streams.screen || m.streams.music) && (
+                            <i
+                              className="liveBadge"
+                              title={[
+                                m.streams.screen && 'Трансляция',
+                                m.streams.music && (m.computer ? 'Звук компьютера' : 'Репетиция'),
+                              ]
+                                .filter(Boolean)
+                                .join(' · ')}
+                            >
+                              В эфире
+                            </i>
+                          )}
                           {!m.active.includes('mic') && <MicOff />}
                         </div>
                       ))}
@@ -854,17 +827,7 @@ function App() {
               <Avatar person={identity ?? me ?? profile({ name: nick })} />
               <span>{nick}</span>
             </button>
-            <button
-              className="icon"
-              aria-label={dark ? 'Светлая тема' : 'Тёмная тема'}
-              title={dark ? 'Светлая тема' : 'Тёмная тема'}
-              onClick={() => {
-                setDark(!dark)
-                localStorage.setItem('zparty.dark', JSON.stringify(!dark))
-              }}
-            >
-              {dark ? <Sun /> : <Moon />}
-            </button>
+            {sideControls && controls}
             <button
               className="icon"
               aria-label="Настройки"
@@ -941,7 +904,12 @@ function App() {
                 prefs={prefs}
                 nick={nick}
                 identity={identity}
-                info={info}
+                preview={previewDevices}
+                tracks={previewTracks}
+                reset={() => {
+                  previewDevices.clear()
+                  setPreviewTracks({})
+                }}
                 settings={() => setModal('settings')}
                 saveName={(name) => setPrefs((old) => ({ ...old, name }))}
                 connect={(name, tracks) => connect(activeChannel, name, '', tracks)}
@@ -952,6 +920,8 @@ function App() {
               <div className="meeting">
                 <Broadcasts
                   feeds={feeds}
+                  remote={remote}
+                  latency={latency}
                   self={self}
                   audience={audience}
                   watching={watching}
@@ -1057,7 +1027,7 @@ function App() {
                             {m.name}
                             {mine ? ' (вы)' : ''}
                           </span>
-                          {m.active.includes('music') && <Music2 />}
+                          {m.active.includes('music') && <AudioLines />}
                           {m.active.includes('screen') && <Monitor />}
                         </div>
                         {mine && (local.music || local.mic) && (
@@ -1070,27 +1040,7 @@ function App() {
                 </div>
                 <footer>
                   <div className="dock">
-                    <button
-                      className={'icon ' + (!local.mic ? 'muted' : '')}
-                      disabled={!room}
-                      aria-pressed={!!local.mic}
-                      aria-label="Микрофон"
-                      title={local.mic ? 'Выключить микрофон' : 'Включить микрофон'}
-                      onClick={() => toggle('mic')}
-                    >
-                      {local.mic ? <Mic /> : <MicOff />}
-                    </button>
-                    <button
-                      className={'icon ' + (deaf ? 'muted' : '')}
-                      disabled={!room}
-                      title={deaf ? 'Включить звук' : 'Выключить звук'}
-                      aria-label="Звук"
-                      aria-pressed={!deaf}
-                      onClick={() => setDeaf(!deaf)}
-                    >
-                      {deaf ? <HeadphoneOff /> : <Headphones />}
-                    </button>
-
+                    {!sideControls && controls}
                     <button
                       className={'icon ' + (local.camera ? 'on' : '')}
                       onClick={() => toggle('camera')}
@@ -1125,15 +1075,15 @@ function App() {
                       </button>
                     )}
                     <button
-                      aria-label={local.music ? 'Стоп · DAW' : 'Музыка'}
+                      aria-label={local.music ? 'Завершить пати' : 'Пати'}
                       title={
-                        local.music ? 'Остановить музыкальный эфир' : 'Транслировать музыку или DAW'
+                        local.music ? 'Завершить пати' : 'Передать звук компьютера или начать репетицию'
                       }
                       className={local.music ? 'on' : ''}
                       onClick={() => toggle('music')}
                     >
                       <AudioLines />
-                      <span>{local.music ? 'Стоп · DAW' : 'Музыка'}</span>
+                      <span>{local.music ? 'Завершить пати' : 'Пати'}</span>
                     </button>
                     <button
                       className="danger"
@@ -1202,7 +1152,10 @@ function App() {
                   <Composer
                     draft={draft}
                     edit={setDraft}
-                    send={(body, gif) => session.current?.send({ type: 'chat', body, gif })}
+                    send={(body, gif) => {
+                      session.current?.send({ type: 'chat', body, gif })
+                      sounds.play('sent')
+                    }}
                   />
                 </aside>
               )}
@@ -1224,10 +1177,10 @@ function App() {
                 invite: 'Пригласить в канал',
                 remove: 'Удалить канал?',
                 join: 'Войти по коду',
-                settings: 'Голос и звук',
+                settings: '',
                 quality: 'Качество трансляции',
                 share: 'Трансляция',
-                music: 'Музыкальный эфир',
+                music: 'Пати',
                 leave: 'Закрыть канал?',
               }[modal]
             }
@@ -1296,14 +1249,25 @@ function App() {
                 </button>
               </>
             ) : modal === 'settings' ? (
-              <Settings prefs={prefs} save={save} />
+              <Settings
+                prefs={prefs}
+                save={save}
+                close={() => setModal(null)}
+                dark={dark}
+                theme={(value) => {
+                  setDark(value)
+                  localStorage.setItem('zparty.dark', JSON.stringify(value))
+                }}
+                testing={(on) => capture.monitor(on)}
+              />
             ) : modal === 'music' ? (
-              <MusicPicker
+              <PartyPicker
+                sharingSound={!!local.system}
                 input={prefs.music}
-                start={(id) => {
-                  const next = { ...prefs, music: id }
+                start={(id, stream) => {
+                  const next = stream ? prefs : { ...prefs, music: id }
                   save(next)
-                  void capture.start('music', next)
+                  void capture.start('music', next, stream)
                 }}
               />
             ) : modal === 'leave' ? (
