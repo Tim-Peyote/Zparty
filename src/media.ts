@@ -1,4 +1,4 @@
-import { displayOptions, attachQuality } from './stream'
+import { attachQuality, type Surface } from './stream'
 import type { Slot, Tracks } from './rtc'
 
 export type Preferences = {
@@ -14,6 +14,7 @@ export type Preferences = {
   noise: boolean
   resolution: number
   fps: number
+  source?: Surface
   screenInput?: string
   system: boolean
 }
@@ -74,16 +75,18 @@ export class Capture {
     Object.values(this.tracks).forEach((t) => t?.stop())
     this.tracks = {}
   }
-  async start(slot: Exclude<Slot, 'system'>, p: Preferences) {
-    if (this.pending.has(slot)) return
+  async start(slot: Exclude<Slot, 'system'>, p: Preferences, display?: MediaStream) {
+    if (this.pending.has(slot)) {
+      display?.getTracks().forEach((t) => t.stop())
+      return
+    }
     const generation = this.generation
     this.pending.add(slot)
     try {
       let stream: MediaStream
       if (slot === 'screen') {
-        stream = await navigator.mediaDevices.getDisplayMedia(
-          displayOptions(p, p.system && !p.screenInput),
-        )
+        if (!display) throw Error('Missing capture')
+        stream = display
         if (p.system && p.screenInput && generation === this.generation) {
           try {
             const input = await navigator.mediaDevices.getUserMedia({

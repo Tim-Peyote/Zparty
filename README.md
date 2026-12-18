@@ -1,19 +1,29 @@
 # ZParty
 
-[Открыть в браузере](https://tim-peyote.github.io/Zparty/)
+Voice, video, screen sharing and live music in one room for up to six people.
 
-Голосовые комнаты до 6 человек. Видео, чат, показ окон и музыкальные эфиры.
+[Open in browser](https://tim-peyote.github.io/Zparty/) · [Windows x64](https://github.com/Tim-Peyote/Zparty/releases/download/v0.1.0-alpha.4/ZParty-Windows-x64.exe) · [macOS Apple silicon](https://github.com/Tim-Peyote/Zparty/releases/download/v0.1.0-alpha.4/ZParty-mac-arm64.dmg) · [macOS Intel](https://github.com/Tim-Peyote/Zparty/releases/download/v0.1.0-alpha.4/ZParty-mac-x64.dmg)
 
-- **Пригласить** — отправьте ссылку или код. Пароль комнаты сообщите отдельно. Выход организатора завершает звонок.
-- **Экран** — выберите окно или экран и разрешите захват звука, если он доступен. «Смотреть» подключает видео и звук вместе.
-- **Музыка** — выберите инструмент или loopback-выход DAW. Можно слушать несколько музыкантов и играть самому.
+**Alpha** · Windows installers are unsigned. macOS builds are not notarized.
 
-Профиль хранится на устройстве. Для переноса нужны код из профиля и пароль. Восстановления по почте нет.
+## In a room
 
-Альфа · Rust / Tauri · WebRTC · PeerJS Cloud. Для сборки нужны [зависимости Tauri](https://v2.tauri.app/start/prerequisites/) и Node.js 22.
+- Invite people by link or code. The room closes when the host leaves.
+- Share a game window or an entire display at 30 or 60 fps. Viewers opt in to video and sound together.
+- Stream an instrument or a DAW through a loopback input. Each listener can mix multiple performers.
+- Switch between grid and focus, or pin a camera or stream. Your layout stays local.
+
+Screen audio depends on the platform and selected source. Resolution and frame rate adapt to available bandwidth and hardware. Profiles are stored on the device.
+
+## Development
+
+Requires Node.js 22, Rust and the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/).
 
 ```sh
 npm ci
-npm start
-npm run dist
+npm run dev    # Browser
+npm start      # Desktop
+npm run dist   # Installer
 ```
+
+Media travels directly between peers over WebRTC. PeerJS Cloud handles signaling.

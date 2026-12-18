@@ -1,15 +1,31 @@
 // Display and window capture deliberately share one quality policy.
 export type Quality = { resolution: number; fps: number }
 const quality = new WeakMap<MediaStreamTrack, Quality>()
-export function displayOptions(p: Quality, sound: boolean): DisplayMediaStreamOptions {
-  const width = Math.round((p.resolution * 16) / 9)
+export type Surface = 'monitor' | 'window' | 'browser'
+export const surfaceName = (surface?: string) =>
+  surface === 'window'
+    ? 'Окно приложения'
+    : surface === 'browser'
+      ? 'Вкладка'
+      : surface === 'monitor'
+        ? 'Весь экран'
+        : 'Трансляция'
+function videoLimits(p: Quality, track?: MediaStreamTrack): MediaTrackConstraints {
+  // Use the selected source's physical bounds. Oversized ideals can force
+  // Chromium to rasterize tabs at 2x, while display.width is in CSS pixels.
+  const caps = !p.resolution ? track?.getCapabilities?.() : undefined
+  const width = p.resolution ? Math.round((p.resolution * 16) / 9) : caps?.width?.max
+  const height = p.resolution || caps?.height?.max
   return {
-    video: {
-      ...(p.resolution
-        ? { width: { ideal: width, max: width }, height: { ideal: p.resolution, max: p.resolution } }
-        : {}),
-      frameRate: { ideal: p.fps, max: p.fps },
-    },
+    ...(width && height
+      ? { width: { ideal: width, max: width }, height: { ideal: height, max: height } }
+      : {}),
+    frameRate: { ideal: p.fps, max: p.fps },
+  }
+}
+export function displayOptions(p: Quality, sound: boolean, source: Surface): DisplayMediaStreamOptions {
+  return {
+    video: { ...videoLimits(p), displaySurface: source },
     audio: sound
       ? {
           channelCount: { ideal: 2 },
@@ -18,12 +34,59 @@ export function displayOptions(p: Quality, sound: boolean): DisplayMediaStreamOp
           autoGainControl: false,
         }
       : false,
-    systemAudio: 'include',
-    windowAudio: 'window',
+    monitorTypeSurfaces: source === 'monitor' ? 'include' : 'exclude',
+    systemAudio: sound ? 'include' : 'exclude',
+    windowAudio: sound ? 'window' : 'exclude',
+    selfBrowserSurface: 'exclude',
     surfaceSwitching: 'include',
   } as DisplayMediaStreamOptions
 }
+
+let codecOrder: Promise<RTCRtpCodec[]> | undefined
+async function screenCodecs() {
+  const codecs = RTCRtpReceiver.getCapabilities('video')?.codecs ?? []
+  const capabilities = navigator.mediaCapabilities
+  if (!capabilities?.encodingInfo) return []
+  const ranked = await Promise.all(
+    codecs.map(async (codec) => {
+      if (!/^video\/(H26[45]|VP[89]|AV1)$/i.test(codec.mimeType)) return { codec, rank: 0 }
+      const video = {
+        contentType: codec.mimeType,
+        sdpFmtpLine: codec.sdpFmtpLine,
+        width: 3840,
+        height: 2160,
+        framerate: 60,
+        bitrate: 48000000,
+      }
+      try {
+        const info = await capabilities.encodingInfo({
+          type: 'webrtc',
+          video,
+        } as MediaEncodingConfiguration)
+        return { codec, rank: Number(info.supported && info.smooth && info.powerEfficient) }
+      } catch {
+        return { codec, rank: 0 }
+      }
+    }),
+  )
+  return ranked.some((x) => x.rank) ? ranked.sort((a, b) => b.rank - a.rank).map((x) => x.codec) : []
+}
+export async function preferHardware(transceiver: RTCRtpTransceiver) {
+  if (!transceiver?.setCodecPreferences) return
+  try {
+    codecOrder ??= screenCodecs()
+    const codecs = await Promise.race([
+      codecOrder,
+      new Promise<null>((r) => setTimeout(() => r(null), 300)),
+    ])
+    if (codecs?.length) transceiver.setCodecPreferences(codecs)
+  } catch {
+    // Older engines negotiate their own list. Never remove fallback codecs.
+  }
+}
+
 export function attachQuality(track: MediaStreamTrack, p: Quality) {
+  track.contentHint = 'motion'
   const { width = 0, height = 0 } = track.getSettings()
   const original = Math.max(height, (width * 9) / 16)
   quality.set(track, { resolution: p.resolution || original || 2160, fps: p.fps })
@@ -52,7 +115,7 @@ export async function tuneVideo(sender: RTCRtpSender, screen: boolean) {
   encoding.maxBitrate = p ? bitrateLimit(p) : 1_800_000
   encoding.maxFramerate = p?.fps ?? 30
   if (screen) {
-    params.degradationPreference = 'balanced'
+    params.degradationPreference = 'maintain-framerate'
     encoding.priority = 'high'
     encoding.networkPriority = 'high'
   }
@@ -69,7 +132,7 @@ export async function tuneVideo(sender: RTCRtpSender, screen: boolean) {
 }
 
 export async function changeQuality(track: MediaStreamTrack, p: Quality) {
-  const constraints = displayOptions(p, false).video as MediaTrackConstraints
+  const constraints = videoLimits(p, track)
   await track.applyConstraints(constraints)
   attachQuality(track, p)
 }

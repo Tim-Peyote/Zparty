@@ -1,7 +1,8 @@
+import { native } from './native'
 import { PinTile } from './Layout'
-import { receiverFps } from './stream'
+import { changeQuality, receiverFps, displayOptions, surfaceName, type Surface } from './stream'
 import { useEffect, useRef, useState } from 'react'
-import { Maximize, Minimize, VolumeX } from 'lucide-react'
+import { AppWindow, Monitor, PanelsTopLeft, Maximize, Minimize, VolumeX, Volume2 } from 'lucide-react'
 import type { Preferences } from './media'
 
 export function ScreenPicker({
@@ -11,9 +12,83 @@ export function ScreenPicker({
 }: {
   live?: boolean
   initial: Preferences
-  start: (p: Preferences) => void
+  start: (p: Preferences, stream?: MediaStream) => void
 }) {
-  const [p, set] = useState({ ...initial, screenInput: '' })
+  const [p, set] = useState({
+    ...initial,
+    source: initial.source ?? 'window',
+    screenInput: live ? initial.screenInput : '',
+  })
+  const [preview, setPreview] = useState<MediaStream>()
+  const pending = useRef<MediaStream | undefined>(undefined)
+  const active = useRef(true)
+  const [busy, wait] = useState(false)
+  const [dimensions, size] = useState('')
+  const video = useRef<HTMLVideoElement>(null)
+  function release() {
+    pending.current?.getTracks().forEach((t) => t.stop())
+    pending.current = undefined
+  }
+  useEffect(() => {
+    active.current = true
+    return () => {
+      active.current = false
+      release()
+    }
+  }, [])
+  useEffect(() => {
+    if (preview && video.current) video.current.srcObject = new MediaStream(preview.getVideoTracks())
+  }, [preview])
+  async function pick() {
+    if (!navigator.mediaDevices?.getDisplayMedia) {
+      setError('Захват недоступен. Откройте ZParty в Chrome или Edge на компьютере.')
+      return
+    }
+    wait(true)
+    setError('')
+    try {
+      const stream = await navigator.mediaDevices.getDisplayMedia(
+        displayOptions(p, p.system && !p.screenInput, p.source),
+      )
+      const track = stream.getVideoTracks()[0]
+      if (!active.current || !track || track.readyState === 'ended') {
+        stream.getTracks().forEach((t) => t.stop())
+        return
+      }
+      const actual = track.getSettings().displaySurface
+      if (p.source !== 'monitor' && actual === 'monitor') {
+        stream.getTracks().forEach((t) => t.stop())
+        setError(
+          'Выбран весь экран. Для показа игры выберите её окно или переключитесь на «Весь экран».',
+        )
+        return
+      }
+      pending.current = stream
+      track.onended = () => {
+        if (pending.current === stream) {
+          release()
+          setPreview(undefined)
+        }
+      }
+      if (!p.resolution) {
+        try {
+          await changeQuality(track, p)
+        } catch {
+          release()
+          setError('Не удалось получить исходное разрешение. Выберите размер трансляции.')
+          return
+        }
+      }
+      if (active.current && pending.current === stream) setPreview(stream)
+    } catch (e) {
+      if (active.current && (!(e instanceof DOMException) || e.name !== 'NotAllowedError'))
+        setError(
+          'Не удалось захватить источник. Проверьте разрешение на запись экрана или выберите весь экран.',
+        )
+    } finally {
+      if (active.current) wait(false)
+    }
+  }
   const [devices, setDevices] = useState<MediaDeviceInfo[]>([])
   const [error, setError] = useState('')
   async function scan() {
@@ -38,13 +113,107 @@ export function ScreenPicker({
       setError('Нет доступа к аудиовходам')
     }
   }
+  if (preview) {
+    const track = preview.getVideoTracks()[0]
+    const sound = !!p.system && (!!preview.getAudioTracks().length || !!p.screenInput)
+    return (
+      <div className="previewPanel">
+        <div className="sourcePreview">
+          <video
+            ref={video}
+            muted
+            autoPlay
+            playsInline
+            onResize={(e) => {
+              const el = e.currentTarget
+              size(el.videoWidth + ' × ' + el.videoHeight)
+            }}
+          />
+        </div>
+        <div className="row">
+          <b>{surfaceName(track.getSettings().displaySurface)}</b>
+          <small>
+            {dimensions} · {p.fps} FPS
+          </small>
+        </div>
+        <small className={'sourceSound ' + (p.system && !sound ? 'warn' : '')}>
+          {sound ? <Volume2 /> : <VolumeX />}
+          {sound
+            ? p.screenInput
+              ? 'Звук с выбранного входа'
+              : 'Со звуком'
+            : p.system
+              ? 'Источник без звука. Разрешите звук в окне выбора или укажите аудиовход.'
+              : 'Без звука'}
+        </small>
+        <div className="row">
+          <button
+            onClick={() => {
+              release()
+              setPreview(undefined)
+              size('')
+            }}
+          >
+            Назад
+          </button>
+          <button
+            className="primary"
+            onClick={() => {
+              if (pending.current !== preview || track.readyState === 'ended') return
+              pending.current = undefined
+              track.onended = null
+              start(p, preview)
+            }}
+          >
+            {p.system && !sound ? 'Начать без звука' : 'Начать показ'}
+          </button>
+        </div>
+      </div>
+    )
+  }
+  const sources: [Surface, typeof Monitor, string][] = [
+    ['window', AppWindow, 'Окно приложения'],
+    ['monitor', Monitor, 'Весь экран'],
+  ]
+  if (!native && /Chrome|Chromium|Edg\//.test(navigator.userAgent))
+    sources.push(['browser', PanelsTopLeft, 'Вкладка'])
   return (
     <form
+      className="sharePicker"
       onSubmit={(e) => {
         e.preventDefault()
-        start(p)
+        if (live) start(p)
+        else if (!busy) void pick()
       }}
     >
+      {!live && (
+        <fieldset>
+          <legend>Источник</legend>
+          <div className="sources">
+            {sources.map(([key, Icon, title]) => (
+              <button
+                type="button"
+                aria-pressed={p.source === key}
+                key={key}
+                onClick={() => {
+                  set({ ...p, source: key })
+                  setError('')
+                }}
+              >
+                <Icon />
+                {title}
+              </button>
+            ))}
+          </div>
+          <small>
+            {p.source === 'window'
+              ? 'Если игры нет в списке окон, выберите «Весь экран».'
+              : p.source === 'monitor'
+                ? 'Виден весь монитор, включая полноэкранную игру и уведомления.'
+                : 'Выберите вкладку с игрой, видео или музыкой.'}
+          </small>
+        </fieldset>
+      )}
       <fieldset>
         <legend>Разрешение</legend>
         <div className="segmented sizes">
@@ -105,10 +274,7 @@ export function ScreenPicker({
                 </select>
               </label>
               {!p.screenInput ? (
-                <small>
-                  Включите звук при выборе источника. Если система не предлагает звук, выберите здесь
-                  loopback или виртуальный кабель.
-                </small>
+                <small>Включите звук в окне выбора. Если такой опции нет, укажите loopback-вход.</small>
               ) : (
                 <small>Зрители будут слышать выбранный аудиовход вместе с показом экрана.</small>
               )}
@@ -117,12 +283,22 @@ export function ScreenPicker({
                   Показать аудиовходы
                 </button>
               )}
-              {error && <small className="warn">{error}</small>}
             </>
           )}
         </>
       )}
-      <button className="primary">{live ? 'Применить' : 'Начать показ'}</button>
+      {error && <small className="warn">{error}</small>}
+      <button className="primary" disabled={busy}>
+        {live
+          ? 'Применить'
+          : busy
+            ? 'Выбор источника…'
+            : p.source === 'window'
+              ? 'Выбрать окно'
+              : p.source === 'monitor'
+                ? 'Выбрать экран'
+                : 'Выбрать вкладку'}
+      </button>
     </form>
   )
 }
@@ -132,12 +308,14 @@ export function Screen({
   featured,
   focus,
   name,
+  source,
   sound,
 }: {
   track: MediaStreamTrack
   featured: boolean
   focus: () => void
   name: string
+  source: string
   sound: boolean
 }) {
   const ref = useRef<HTMLVideoElement>(null)
@@ -197,7 +375,7 @@ export function Screen({
       />
       {!full && <PinTile name="экран" selected={featured} change={focus} />}
       <b>
-        {name} · Экран {!sound && <VolumeX />}
+        {name} · {source} {!sound && <VolumeX />}
       </b>
       <span className="quality">{stats || 'Подключение…'}</span>
       {blocked && (

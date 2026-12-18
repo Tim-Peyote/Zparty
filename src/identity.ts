@@ -5,7 +5,20 @@ export type User = Profile & { login: string; tag: string }
 type Vault = Profile & { login: string; key: JsonWebKey }
 export type Identity = User & { vault: Vault; seal: CryptoKey; salt: string }
 export type Badge = { profile: Profile; login: string; pub: string; signature: string }
-export const palette = ['#815bd9', '#3177bd', '#148475', '#b04a7f', '#af5939', '#4d5ba8']
+export const palette = [
+  '#b74923',
+  '#467565',
+  '#566c87',
+  '#936b37',
+  '#8b5963',
+  '#686962',
+  '#815bd9',
+  '#3177bd',
+  '#148475',
+  '#b04a7f',
+  '#af5939',
+  '#4d5ba8',
+]
 const encoder = new TextEncoder()
 const base64 = (data: Uint8Array) => btoa(String.fromCharCode(...data))
 const bytes = (text: string) => Uint8Array.from(atob(text), (c) => c.charCodeAt(0))

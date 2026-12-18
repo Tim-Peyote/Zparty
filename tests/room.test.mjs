@@ -49,10 +49,11 @@ test('three clients, opt-in screen and music in a regular channel', { timeout: 1
         window.captureRequests.push(options)
         const stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: !!options.audio })
         const video = stream.getVideoTracks()[0]
+        window.lastCapture = stream
         const settings = video.getSettings.bind(video)
         video.getSettings = () => ({
           ...settings(),
-          displaySurface: window.captureRequests.length === 1 ? 'monitor' : 'window',
+          displaySurface: window.overrideSurface || options.video.displaySurface,
         })
         return stream
       }
@@ -70,7 +71,7 @@ test('three clients, opt-in screen and music in a regular channel', { timeout: 1
   const button = (p, name) => p.getByRole('button', { name, exact: true })
   const click = (p, name) => button(p, name).click()
   const host = await client()
-  if (process.env.SHOTS) await host.screenshot({ path: '/tmp/zparty-home.png' })
+  if (process.env.SHOTS) await host.screenshot({ animations: 'disabled', path: '/tmp/zparty-home.png' })
   await click(host, 'Войти в аккаунт')
   await click(host, 'Регистрация')
   await host.getByLabel('Отображаемое имя').fill('Артём')
@@ -133,7 +134,8 @@ test('three clients, opt-in screen and music in a regular channel', { timeout: 1
   await guest.keyboard.press('Escape')
   await click(guest, 'Эмодзи')
   await guest.getByText('Недавние', { exact: true }).waitFor()
-  if (process.env.SHOTS) await guest.screenshot({ path: '/tmp/zparty-emoji.png' })
+  if (process.env.SHOTS)
+    await guest.screenshot({ animations: 'disabled', path: '/tmp/zparty-emoji.png' })
   await guest.keyboard.press('Escape')
   await draft.press('Enter')
   await third.getByText('Привет 😎!').waitFor()
@@ -142,7 +144,7 @@ test('three clients, opt-in screen and music in a regular channel', { timeout: 1
   const search = guest.getByLabel('Поиск GIF')
   await search.fill('кот')
   await guest.waitForFunction(() => document.querySelector('.gifList img')?.naturalWidth > 0)
-  if (process.env.SHOTS) await guest.screenshot({ path: '/tmp/zparty-gif.png' })
+  if (process.env.SHOTS) await guest.screenshot({ animations: 'disabled', path: '/tmp/zparty-gif.png' })
   await click(guest, 'Кот')
   await third.waitForFunction(() => document.querySelector('article .chatGif')?.naturalWidth > 0)
   assert.equal(
@@ -193,13 +195,18 @@ test('three clients, opt-in screen and music in a regular channel', { timeout: 1
   await guest.waitForFunction(
     () => document.querySelector('.person video:not([hidden])')?.videoWidth > 0,
   )
-  await click(host, 'Экран')
+  await click(host, 'Трансляция')
   await host.getByLabel('Передавать звук').check()
   assert.deepEqual(
     await host.getByRole('group', { name: 'Частота кадров' }).getByRole('button').allTextContents(),
     ['30 FPS', '60 FPS'],
   )
   assert.equal(await button(host, '60 FPS').getAttribute('aria-pressed'), 'true')
+  assert.equal(await button(host, 'Окно приложения').getAttribute('aria-pressed'), 'true')
+  await click(host, 'Весь экран')
+  await click(host, 'Выбрать экран')
+  await host.locator('.sourcePreview video').waitFor()
+  assert.equal(await button(guest, 'Смотреть').count(), 0)
   await click(host, 'Начать показ')
   await button(guest, 'Смотреть').waitFor()
   await sending(host, 3, 0)
@@ -235,26 +242,38 @@ test('three clients, opt-in screen and music in a regular channel', { timeout: 1
       return [p.encodings[0].maxBitrate, p.encodings[0].maxFramerate, p.degradationPreference]
     })
   }
-  assert.deepEqual(await encoding(), [15_000_000, 60, 'balanced'])
+  assert.deepEqual(await encoding(), [15_000_000, 60, 'maintain-framerate'])
   await guest.locator('.quality').filter({ hasText: 'FPS' }).waitFor()
   await click(host, 'Остановить')
   await guest.locator('.stage').waitFor({ state: 'hidden' })
-  await click(host, 'Экран')
+  await click(host, 'Трансляция')
+  await click(host, 'Окно приложения')
+  if (process.env.SHOTS)
+    await host.screenshot({ animations: 'disabled', path: '/tmp/zparty-sources.png' })
+  await click(host, 'Выбрать окно')
+  await host.locator('.sourcePreview video').waitFor()
   await click(host, 'Начать показ')
+  await guest.locator('.feed').getByText('Окно приложения').waitFor()
   await button(guest, 'Смотреть').waitFor()
   await sending(host, 3, 0)
   await click(guest, 'Смотреть')
   await guest.waitForFunction(() => document.querySelector('.stage video')?.videoWidth > 0)
-  assert.deepEqual(await encoding(), [15_000_000, 60, 'balanced'])
+  assert.deepEqual(await encoding(), [15_000_000, 60, 'maintain-framerate'])
   const requests = await host.evaluate(() => window.captureRequests)
-  assert.deepEqual(requests[0], requests[1])
+  assert.equal(requests[0].video.displaySurface, 'monitor')
+  assert.equal(requests[0].monitorTypeSurfaces, 'include')
+  assert.equal(requests[1].video.displaySurface, 'window')
+  assert.equal(requests[1].monitorTypeSurfaces, 'exclude')
+  assert.deepEqual({ ...requests[0].video, displaySurface: 'window' }, requests[1].video)
+  assert.deepEqual(requests[0].audio, requests[1].audio)
+  assert.equal(await host.evaluate(() => window.lastCapture.getVideoTracks()[0].contentHint), 'motion')
   await sending(host, 4, 1)
   await click(host, 'Качество трансляции')
   await click(host, '30 FPS')
   await click(host, '720p')
   await click(host, 'Применить')
   await host.locator('dialog').waitFor({ state: 'detached' })
-  assert.deepEqual(await encoding(), [5_600_000, 30, 'balanced'])
+  assert.deepEqual(await encoding(), [5_600_000, 30, 'maintain-framerate'])
   await sending(host, 3, 1)
   await sending(host, 4, 1)
   await guest.waitForFunction(() => document.querySelector('.stage video')?.videoWidth > 0)
@@ -332,7 +351,7 @@ test('three clients, opt-in screen and music in a regular channel', { timeout: 1
   await click(host, 'Микрофон')
   await sending(host, 0, 0)
   await sending(host, 3, 1)
-  if (process.env.SHOTS) await guest.screenshot({ path: '/tmp/zparty-call.png' })
+  if (process.env.SHOTS) await guest.screenshot({ animations: 'disabled', path: '/tmp/zparty-call.png' })
   await click(guest, 'Не смотреть')
   await sending(host, 3, 0)
   await sending(host, 4, 0)
@@ -345,8 +364,23 @@ test('three clients, opt-in screen and music in a regular channel', { timeout: 1
   await button(guest, 'Слушать').waitFor()
   await sending(third, 1, 0)
   await click(host, 'Остановить')
-  await click(host, 'Экран')
+  await click(host, 'Трансляция')
+  await host.evaluate(() => (window.overrideSurface = 'monitor'))
+  await click(host, 'Выбрать окно')
+  await host.getByText('Выбран весь экран.', { exact: false }).waitFor()
+  assert.equal(
+    await host.evaluate(() => window.lastCapture.getTracks().every((t) => t.readyState === 'ended')),
+    true,
+  )
+  await host.evaluate(() => (window.overrideSurface = undefined))
+  await click(host, 'Выбрать окно')
+  await click(host, 'Назад')
+  assert.equal(
+    await host.evaluate(() => window.lastCapture.getTracks().every((t) => t.readyState === 'ended')),
+    true,
+  )
   await host.getByLabel('Передавать звук').uncheck()
+  await click(host, 'Выбрать окно')
   await click(host, 'Начать показ')
   await guest.getByTitle('Показ без звука').waitFor()
   await click(guest, 'Смотреть')

@@ -7,5 +7,6 @@ const emoji = groups.map((group) => group.emojis.map((item) => item.emoji))
 export default defineConfig({
   base: './',
   plugins: [react()],
+  server: { watch: { ignored: ['**/src-tauri/target/**', '**/release/**'] } },
   define: { __EMOJI_GROUPS__: JSON.stringify(emoji) },
 })

@@ -1,5 +1,5 @@
 import { validGif } from './gifs'
-import { tuneVideo, bindScreen } from './stream'
+import { tuneVideo, bindScreen, preferHardware } from './stream'
 import {
   roomSecret,
   profile,
@@ -19,7 +19,7 @@ export type Slot = (typeof slots)[number]
 export type Tracks = Partial<Record<Slot, MediaStreamTrack>>
 export type Broadcast = 'screen' | 'music'
 type Streams = Partial<Record<Broadcast, string>>
-export type Member = User & { id: string; active: Slot[]; streams: Streams }
+export type Member = User & { id: string; active: Slot[]; streams: Streams; surface?: string }
 export type Room = { code: string; title: string; protected?: boolean }
 export type Message = User & { body: string; gif?: string; time: number }
 type Signal = { desc?: RTCSessionDescriptionInit; ice?: RTCIceCandidateInit }
@@ -28,7 +28,7 @@ type Packet =
   | { type: 'welcome'; proof: string; title: string; badge: Badge }
   | { type: 'roster'; members: Member[] }
   | { type: 'chat'; body: string; gif?: string; author?: string }
-  | { type: 'active'; active: Slot[]; streams: Streams }
+  | { type: 'active'; active: Slot[]; streams: Streams; surface?: string }
   | { type: 'subscribe'; to: string; from?: string; slot: Broadcast; token: string; enabled: boolean }
   | { type: 'rtc'; to: string; from?: string; signal: Signal }
   | { type: 'denied' }
@@ -98,6 +98,7 @@ class Link {
       )
       this.enqueue(async () => {
         await this.sync()
+        await preferHardware(this.transceivers[slots.indexOf('screen')])
         await this.describe(await this.pc.createOffer())
       })
     }
@@ -139,6 +140,7 @@ class Link {
           this.transceivers = this.pc.getTransceivers()
           this.transceivers.forEach((t) => (t.direction = 'sendrecv'))
           await this.sync()
+          await preferHardware(this.transceivers[slots.indexOf('screen')])
           await this.describe(await this.pc.createAnswer())
         }
         for (const [i, t] of this.transceivers.entries())
@@ -201,7 +203,7 @@ export class Session {
         name: this.name,
         color:
           this.user?.color ??
-          palette[Array.from(this.name).reduce((sum, c) => sum + c.charCodeAt(0), 0) % palette.length],
+          palette[Array.from(this.name).reduce((sum, c) => sum + c.charCodeAt(0), 0) % 6],
       }),
       login: this.user?.login ?? '',
       tag: this.user?.tag ?? '',
@@ -371,6 +373,7 @@ export class Session {
       })
     if (p.type === 'active' && Array.isArray(p.active)) {
       who.active = slots.filter((s) => p.active.includes(s))
+      who.surface = ['monitor', 'window', 'browser'].includes(p.surface ?? '') ? p.surface : undefined
       who.streams = {}
       for (const slot of ['screen', 'music'] as const)
         if (who.active.includes(slot) && clip(p.streams?.[slot], 100))
@@ -466,6 +469,7 @@ export class Session {
     this.send({
       type: 'active',
       streams: { screen: tracks.screen?.id, music: tracks.music?.id },
+      surface: tracks.screen?.getSettings().displaySurface,
       active: slots.filter((s) => !!tracks[s]?.enabled),
     })
   }

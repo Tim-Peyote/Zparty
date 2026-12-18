@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { AudioLines, Monitor, Users, Volume2, VolumeX } from 'lucide-react'
 import type { Broadcast, Member } from './rtc'
+import { surfaceName } from './stream'
 import { audioSettings } from './media'
 
 export type Feed = { m: Member; slot: Broadcast; token: string }
@@ -44,7 +45,7 @@ export function Broadcasts({
           <div className="feed" key={key}>
             {music ? <AudioLines /> : <Monitor />}
             <b>{own ? 'Вы' : m.name}</b>
-            <span>{music ? 'Музыка' : 'Экран'}</span>
+            <span>{music ? 'Музыка' : surfaceName(m.surface)}</span>
             {!music && !m.active.includes('system') && (
               <span className="silent" title="Показ без звука">
                 <VolumeX />

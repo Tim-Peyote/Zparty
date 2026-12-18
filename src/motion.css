@@ -1,0 +1,252 @@
+:root {
+  --snap: cubic-bezier(0.22, 0.85, 0.27, 1);
+  --spring: cubic-bezier(0.25, 1.42, 0.4, 1);
+}
+button {
+  -webkit-tap-highlight-color: transparent;
+  transition:
+    background-color 0.14s,
+    border-color 0.14s,
+    color 0.14s,
+    transform 0.15s var(--spring),
+    box-shadow 0.16s,
+    opacity 0.14s;
+}
+button svg,
+.glyphs button {
+  transition:
+    transform 0.19s var(--spring),
+    color 0.14s;
+}
+button:active:not(:disabled) {
+  transform: scale(0.965);
+  transition-duration: 65ms;
+}
+.icon:active:not(:disabled) {
+  transform: scale(0.89);
+}
+.primary {
+  background-image: linear-gradient(180deg, #ffffff10, transparent 85%);
+  box-shadow:
+    inset 0 1px #ffffff18,
+    0 2px 6px #14120c1a;
+}
+.viewSwitch {
+  position: relative;
+  isolation: isolate;
+}
+.viewSwitch:before {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  inset: 3px auto 3px 3px;
+  width: calc(50% - 4px);
+  border-radius: 6px;
+  background: linear-gradient(#4d4e4a, #383936);
+  box-shadow:
+    inset 0 1px #ffffff15,
+    0 1px 3px #0003;
+  transition: transform 0.2s var(--snap);
+}
+.viewSwitch[data-focus='true']:before {
+  transform: translateX(calc(100% + 2px));
+}
+.viewSwitch [aria-pressed='true'] {
+  background: transparent;
+  color: #ff8454;
+}
+.viewSwitch [aria-pressed='true'] svg,
+.sources [aria-pressed='true'] svg,
+footer .on svg,
+.composer [aria-expanded='true'] svg {
+  animation: ack 0.24s var(--snap);
+}
+.sharePicker .check {
+  justify-content: space-between;
+  flex-direction: row-reverse;
+}
+.sharePicker .check input {
+  appearance: none;
+  width: 36px;
+  height: 21px;
+  background: #4b4c47;
+  border: none;
+  border-radius: 20px;
+  padding: 3px;
+  margin: 0;
+  cursor: pointer;
+  transition: background-color 0.16s;
+}
+.sharePicker .check input:before {
+  content: '';
+  display: block;
+  width: 15px;
+  height: 15px;
+  background: #fff;
+  border-radius: 50%;
+  box-shadow: 0 1px 3px #08080740;
+  transition: transform 0.19s var(--snap);
+}
+.sharePicker .check input:checked {
+  background: var(--accent);
+}
+.sharePicker .check input:checked:before {
+  transform: translateX(15px);
+}
+dialog[open],
+.previewPanel {
+  animation: openPanel 0.18s var(--snap);
+}
+dialog[open]::backdrop {
+  animation: fadeIn 0.16s ease-out;
+}
+dialog {
+  background: linear-gradient(165deg, #292a27, #1e1f1d 52%);
+  border-color: #ffffff20;
+}
+.mediaPanel {
+  transform-origin: 94% 100%;
+  animation: openPanel 0.16s var(--snap);
+}
+@supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .mediaPanel {
+    background: #242522ed;
+    -webkit-backdrop-filter: blur(16px) saturate(135%);
+    backdrop-filter: blur(16px) saturate(135%);
+  }
+}
+aside {
+  animation: showChat 0.18s var(--snap);
+}
+.messages article:nth-last-child(2) {
+  animation: messageIn 0.15s var(--snap);
+}
+.feed,
+.pickerScroll {
+  animation: fadeIn 0.15s ease-out;
+}
+.composer {
+  transition:
+    border-color 0.15s,
+    box-shadow 0.15s;
+}
+.composer:focus-within {
+  box-shadow: 0 0 0 3px #ff723815;
+}
+.composer .send {
+  animation: ack 0.18s var(--snap);
+}
+.level,
+.ping {
+  transition: opacity 0.15s;
+}
+.person:active:not(:has(button:active, input:active)):after {
+  box-shadow: inset 0 0 0 2px #ff784077;
+}
+.people {
+  isolation: isolate;
+}
+.people .featured {
+  z-index: 1;
+}
+.channelMark > svg rect {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: soundIn 0.48s var(--snap) backwards;
+}
+.channelMark > svg rect:nth-child(3n) {
+  animation-delay: 0.06s;
+}
+.channelMark > svg rect:nth-child(3n + 1) {
+  animation-delay: 0.11s;
+}
+@media (hover: hover) {
+  .icon:hover:not(:disabled) svg,
+  .sources button:hover svg,
+  footer button:hover svg {
+    transform: translateY(-1px) scale(1.09);
+  }
+  .icon:hover .lucide-settings,
+  footer button:hover .lucide-settings-2 {
+    transform: rotate(32deg);
+  }
+  .icon:hover .lucide-plus {
+    transform: rotate(90deg);
+  }
+  .icon:hover .lucide-send {
+    transform: translate(1px, -1px);
+  }
+  .invite:hover .lucide-user-plus,
+  .pin:hover svg {
+    transform: rotate(-9deg) scale(1.08);
+  }
+  .glyphs button:hover {
+    transform: scale(1.18);
+  }
+  .primary:hover {
+    box-shadow:
+      inset 0 1px #ffffff24,
+      0 3px 14px #f8632938;
+  }
+  .channelMark .readyIcon {
+    transition: transform 0.22s var(--spring);
+  }
+  .standby:has(.primary:hover) .readyIcon {
+    transform: translateY(-2px) scale(1.035);
+  }
+}
+@keyframes ack {
+  0% {
+    transform: scale(0.8);
+  }
+  60% {
+    transform: scale(1.13);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+@keyframes openPanel {
+  from {
+    opacity: 0;
+    transform: translateY(7px) scale(0.978);
+  }
+}
+@keyframes showChat {
+  from {
+    opacity: 0;
+    transform: translateX(12px);
+  }
+}
+@keyframes messageIn {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+}
+@keyframes soundIn {
+  from {
+    transform: scaleY(0.1);
+  }
+}
+@keyframes fadeIn {
+  from {
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after,
+  dialog::backdrop {
+    animation: none !important;
+    transition: none !important;
+    scroll-behavior: auto !important;
+  }
+  button:active:not(:disabled),
+  button:hover svg,
+  .glyphs button:hover,
+  .standby:has(.primary:hover) .readyIcon {
+    transform: none !important;
+  }
+}

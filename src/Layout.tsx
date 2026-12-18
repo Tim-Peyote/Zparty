@@ -1,10 +1,11 @@
+import { useLayoutEffect, useRef } from 'react'
 import { LayoutGrid, PanelsTopLeft, Pin, PinOff } from 'lucide-react'
 
 export type Layout = 'auto' | 'grid' | 'focus'
 
 export function LayoutSwitch({ focused, select }: { focused: boolean; select: (mode: Layout) => void }) {
   return (
-    <div className="viewSwitch" role="group" aria-label="Вид комнаты">
+    <div className="viewSwitch" data-focus={focused} role="group" aria-label="Вид комнаты">
       <button
         className="icon"
         title="Сетка"
@@ -42,4 +43,44 @@ export function PinTile({
       {selected ? <PinOff /> : <Pin />}
     </button>
   )
+}
+
+// Read positions only when the viewer changes the layout. Animate the same
+// video elements so switching focus does not interrupt playback or audio.
+export function useTileMotion(target: string, layout: Layout) {
+  const gallery = useRef<HTMLDivElement>(null)
+  const before = useRef(new Map<HTMLElement, DOMRect>())
+  const remember = () => {
+    const root = gallery.current
+    before.current.clear()
+    if (!root || matchMedia('(prefers-reduced-motion: reduce)').matches) return
+    for (const child of root.children) {
+      if (child instanceof HTMLElement) before.current.set(child, child.getBoundingClientRect())
+    }
+  }
+  useLayoutEffect(() => {
+    const next = Array.from(before.current, ([tile, old]) => ({
+      tile,
+      old,
+      rect: tile.getBoundingClientRect(),
+    }))
+    before.current.clear()
+    for (const { tile, old, rect } of next) {
+      if (!rect.width || !rect.height || !tile.animate) continue
+      const x = old.x - rect.x + (old.width - rect.width) / 2
+      const y = old.y - rect.y + (old.height - rect.height) / 2
+      const scale = Math.min(old.width / rect.width, old.height / rect.height)
+      tile.animate(
+        [
+          {
+            transform: 'translate(' + x + 'px,' + y + 'px) scale(' + Math.min(1.25, scale) + ')',
+            opacity: 0.64,
+          },
+          { transform: 'none', opacity: 1 },
+        ],
+        { duration: 225, easing: 'cubic-bezier(.2,.8,.2,1)' },
+      )
+    }
+  }, [target, layout])
+  return { gallery, remember }
 }

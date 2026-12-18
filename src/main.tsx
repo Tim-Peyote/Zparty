@@ -1,6 +1,6 @@
 import { Composer, MessageBody } from './Composer'
-import { LayoutSwitch, PinTile, type Layout } from './Layout'
-import { changeQuality } from './stream'
+import { LayoutSwitch, PinTile, useTileMotion, type Layout } from './Layout'
+import { changeQuality, surfaceName } from './stream'
 import { VoiceSettings, usePushToTalk } from './Voice'
 import { Screen, ScreenPicker } from './Screen'
 import { useEffect, useRef, useState, type ReactNode, type CSSProperties } from 'react'
@@ -35,6 +35,7 @@ import {
 } from 'lucide-react'
 import '@fontsource-variable/inter/index.css'
 import './style.css'
+import './motion.css'
 import { Broadcasts, feedKey, liveFeeds, MusicPicker, type Feed } from './Broadcasts'
 import { channels, editChannel, type Channel } from './native'
 import { ChannelMark, Logo } from './art'
@@ -500,13 +501,16 @@ function App() {
           self)
     : ''
   const tileCount = members.length + Number(!!screenTrack)
+  const { gallery, remember } = useTileMotion(target, layout)
   function changeLayout(mode: Layout) {
+    if (mode !== layout || pinned) remember()
     setLayout(mode)
     pin('')
   }
   function focusTile(id: string) {
     if (target === id) changeLayout('grid')
     else {
+      remember()
       setLayout('focus')
       pin(id === 'screen' ? '' : id)
     }
@@ -758,6 +762,7 @@ function App() {
                   adjust={(key, value) => setLevels({ ...levels, [key]: value })}
                 />
                 <div
+                  ref={gallery}
                   data-count={tileCount}
                   className={'people ' + (focused ? 'focus' : 'grid')}
                   style={{ '--thumbs': Math.max(1, tileCount - 1) } as CSSProperties}
@@ -769,6 +774,7 @@ function App() {
                       featured={target === 'screen'}
                       focus={() => focusTile('screen')}
                       name={main.name}
+                      source={surfaceName(main.surface)}
                       sound={main.active.includes('system')}
                     />
                   )}
@@ -864,9 +870,17 @@ function App() {
                   <button className={local.camera ? 'on' : ''} onClick={() => toggle('camera')}>
                     {local.camera ? <Video /> : <VideoOff />}Камера
                   </button>
-                  <button className={local.screen ? 'on' : ''} onClick={screen}>
+                  <button
+                    className={local.screen ? 'on' : ''}
+                    onClick={screen}
+                    title={
+                      local.screen
+                        ? 'Остановить трансляцию'
+                        : 'Показать игру, окно приложения или весь экран'
+                    }
+                  >
                     <MonitorUp />
-                    {local.screen ? 'Остановить' : 'Экран'}
+                    {local.screen ? 'Остановить' : 'Трансляция'}
                   </button>
                   {local.screen && (
                     <button
@@ -951,7 +965,7 @@ function App() {
                 join: 'Войти по коду',
                 settings: 'Голос и звук',
                 quality: 'Качество трансляции',
-                share: 'Показ экрана или окна',
+                share: 'Трансляция',
                 music: 'Музыкальный эфир',
                 leave: 'Закрыть канал?',
               }[modal]
@@ -1069,10 +1083,11 @@ function App() {
             ) : modal === 'share' ? (
               <ScreenPicker
                 initial={share}
-                start={(p) => {
+                start={(p, stream) => {
+                  if (!stream) return
                   setModal(null)
                   setShare(p)
-                  void capture.start('screen', p)
+                  void capture.start('screen', p, stream)
                 }}
               />
             ) : (
