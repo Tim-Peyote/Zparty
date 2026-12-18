@@ -504,7 +504,6 @@ input[type='checkbox'] {
 .warn {
   color: #ffaf9f;
 }
-.choices,
 .toast {
   position: fixed;
   inset: auto 50% 32px auto;
@@ -1187,5 +1186,111 @@ footer button.on:hover,
   .ping {
     left: 4px;
     top: 4px;
+  }
+}
+.quality {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  border-radius: 8px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  background: #111119b0;
+  color: white;
+  padding: 6px 9px;
+  pointer-events: none;
+}
+.stage b {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.stage b svg {
+  width: 15px;
+  height: 15px;
+}
+.stage .resume {
+  position: relative;
+  inset: auto;
+}
+.stage:fullscreen {
+  border-radius: 0;
+}
+.stage:fullscreen:not(:hover) .quality,
+.stage:fullscreen:not(:hover) b {
+  opacity: 0;
+}
+.feed .silent {
+  font-size: 12px;
+  color: #e5b29f;
+}
+@media (max-width: 1110px) {
+  .feed .silent {
+    font-size: 0;
+    gap: 0;
+  }
+}
+fieldset {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+legend,
+.settingRange {
+  padding: 0;
+  margin: 0 0 9px;
+  font-size: 14px;
+  font-weight: 550;
+}
+.segmented,
+.choices.voiceModes {
+  display: flex;
+  gap: 4px;
+  padding: 4px;
+  border-radius: 12px;
+  background: #111217;
+}
+.segmented button,
+.voiceModes button {
+  flex: 1;
+  padding: 10px 4px;
+  min-width: 0;
+  font-size: 13px;
+  border-radius: 8px;
+  color: #b5b6c5;
+  background: transparent;
+}
+.segmented button:hover,
+.voiceModes button:hover {
+  background: #ffffff0b;
+}
+.segmented button[aria-pressed='true'],
+.voiceModes button[aria-pressed='true'] {
+  color: white;
+  background: #7157dd;
+}
+.settingRange {
+  margin: 0;
+}
+.settingRange output {
+  float: right;
+  color: #c0aeff;
+}
+.settingRange input {
+  padding: 0;
+  margin-top: 12px;
+  accent-color: #9980ff;
+}
+footer .gear {
+  padding: 13px;
+}
+@media (max-width: 670px) {
+  footer .gear {
+    padding: 8px;
+    min-height: 54px;
+  }
+  .segmented button {
+    font-size: 11px;
   }
 }

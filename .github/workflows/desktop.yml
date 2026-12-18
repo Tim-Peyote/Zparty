@@ -47,7 +47,7 @@ jobs:
       - run: npm ci
       - run: npm run dist -- --target ${{ matrix.target }} --bundles ${{ matrix.bundle }}
       - if: matrix.target == 'aarch64-apple-darwin'
-        run: cargo test --release --locked --manifest-path src-tauri/Cargo.toml
+        run: cargo test --release --locked --target aarch64-apple-darwin --features tauri/custom-protocol --manifest-path src-tauri/Cargo.toml
       - name: Collect installer
         shell: bash
         run: |

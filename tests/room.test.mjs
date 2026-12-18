@@ -44,8 +44,18 @@ test('three clients, opt-in screen and music in a regular channel', { timeout: 1
           window.pcs.push(this)
         }
       }
-      navigator.mediaDevices.getDisplayMedia = async () =>
-        navigator.mediaDevices.getUserMedia({ video: true, audio: true })
+      navigator.mediaDevices.getDisplayMedia = async (options) => {
+        window.captureRequests ??= []
+        window.captureRequests.push(options)
+        const stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: !!options.audio })
+        const video = stream.getVideoTracks()[0]
+        const settings = video.getSettings.bind(video)
+        video.getSettings = () => ({
+          ...settings(),
+          displaySurface: window.captureRequests.length === 1 ? 'monitor' : 'window',
+        })
+        return stream
+      }
     })
     await p.goto(server.resolvedUrls.local[0])
     return p
@@ -122,12 +132,33 @@ test('three clients, opt-in screen and music in a regular channel', { timeout: 1
   await click(host, 'Микрофон')
   await sending(host, 0, 2)
   await guest.waitForFunction(() => document.querySelector('video[hidden]')?.currentTime > 0)
+  await click(host, 'Настройки')
+  await click(host, 'Рация')
+  await click(host, 'Сохранить')
+  await guest.locator('video[hidden]').waitFor({ state: 'detached' })
+  await host.keyboard.down('Control')
+  await host.keyboard.down('Shift')
+  await host.keyboard.down('Space')
+  await guest.locator('video[hidden]').waitFor({ state: 'attached' })
+  await host.keyboard.up('Space')
+  await host.keyboard.up('Control')
+  await host.keyboard.up('Shift')
+  await guest.locator('video[hidden]').waitFor({ state: 'detached' })
+  await click(host, 'Настройки')
+  await click(host, 'Активация голосом')
+  await click(host, 'Сохранить')
+  await guest.locator('video[hidden]').waitFor({ state: 'attached' })
   await click(host, 'Камера')
   await guest.waitForFunction(
     () => document.querySelector('.person video:not([hidden])')?.videoWidth > 0,
   )
   await click(host, 'Экран')
   await host.getByLabel('Передавать звук').check()
+  assert.deepEqual(
+    await host.getByRole('group', { name: 'Частота кадров' }).getByRole('button').allTextContents(),
+    ['30 FPS', '60 FPS'],
+  )
+  assert.equal(await button(host, '60 FPS').getAttribute('aria-pressed'), 'true')
   await click(host, 'Начать показ')
   await button(guest, 'Смотреть').waitFor()
   await sending(host, 3, 0)
@@ -137,6 +168,36 @@ test('three clients, opt-in screen and music in a regular channel', { timeout: 1
   await sending(host, 3, 1)
   await sending(host, 4, 1)
   assert.equal(await third.locator('.stage').count(), 0)
+  async function encoding() {
+    return host.evaluate(() => {
+      const track = window.pcs.map((pc) => pc.getTransceivers()[3]).find((t) => t?.sender.track)
+      const p = track.sender.getParameters()
+      return [p.encodings[0].maxBitrate, p.encodings[0].maxFramerate, p.degradationPreference]
+    })
+  }
+  assert.deepEqual(await encoding(), [15_000_000, 60, 'balanced'])
+  await guest.locator('.quality').filter({ hasText: 'FPS' }).waitFor()
+  await click(host, 'Остановить')
+  await guest.locator('.stage').waitFor({ state: 'hidden' })
+  await click(host, 'Экран')
+  await click(host, 'Начать показ')
+  await button(guest, 'Смотреть').waitFor()
+  await sending(host, 3, 0)
+  await click(guest, 'Смотреть')
+  await guest.waitForFunction(() => document.querySelector('.stage video')?.videoWidth > 0)
+  assert.deepEqual(await encoding(), [15_000_000, 60, 'balanced'])
+  const requests = await host.evaluate(() => window.captureRequests)
+  assert.deepEqual(requests[0], requests[1])
+  await sending(host, 4, 1)
+  await click(host, 'Качество трансляции')
+  await click(host, '30 FPS')
+  await click(host, '720p')
+  await click(host, 'Применить')
+  await host.locator('dialog').waitFor({ state: 'detached' })
+  assert.deepEqual(await encoding(), [5_600_000, 30, 'balanced'])
+  await sending(host, 3, 1)
+  await sending(host, 4, 1)
+  await guest.waitForFunction(() => document.querySelector('.stage video')?.videoWidth > 0)
   async function music(p) {
     await click(p, 'Музыка')
     await p.locator('dialog select').selectOption({ index: 1 })
@@ -223,6 +284,16 @@ test('three clients, opt-in screen and music in a regular channel', { timeout: 1
   await music(third)
   await button(guest, 'Слушать').waitFor()
   await sending(third, 1, 0)
+  await click(host, 'Остановить')
+  await click(host, 'Экран')
+  await host.getByLabel('Передавать звук').uncheck()
+  await click(host, 'Начать показ')
+  await guest.getByTitle('Показ без звука').waitFor()
+  await click(guest, 'Смотреть')
+  await sending(host, 3, 1)
+  await sending(host, 4, 0)
+  await click(host, 'Остановить')
+  await guest.locator('.stage').waitFor({ state: 'hidden' })
   await click(third, 'Выйти')
   await host.getByText('2 / 6').waitFor()
   await click(host, 'Выйти')

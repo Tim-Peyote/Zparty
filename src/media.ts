@@ -1,3 +1,4 @@
+import { displayOptions, attachQuality } from './stream'
 import type { Slot, Tracks } from './rtc'
 
 export type Preferences = {
@@ -5,9 +6,15 @@ export type Preferences = {
   mic: string
   output: string
   music: string
+  echo: boolean
+  agc: boolean
+  volume: number
+  ptt: boolean
+  hotkey: string
   noise: boolean
   resolution: number
   fps: number
+  screenInput?: string
   system: boolean
 }
 export const defaults: Preferences = {
@@ -16,8 +23,13 @@ export const defaults: Preferences = {
   output: '',
   music: '',
   noise: true,
+  echo: true,
+  agc: true,
+  volume: 1,
+  ptt: false,
+  hotkey: 'Control+Shift+Space',
   resolution: 1080,
-  fps: 30,
+  fps: 60,
   system: true,
 }
 
@@ -41,6 +53,12 @@ export class Capture {
     private changed: (t: Tracks) => void,
     private notice: (s: string) => void,
   ) {}
+  gate(open: boolean) {
+    const mic = this.tracks.mic
+    if (!mic || mic.enabled === open) return
+    mic.enabled = open
+    this.changed({ ...this.tracks })
+  }
   stop(slot: Slot) {
     this.tracks[slot]?.stop()
     delete this.tracks[slot]
@@ -63,17 +81,24 @@ export class Capture {
     try {
       let stream: MediaStream
       if (slot === 'screen') {
-        stream = await navigator.mediaDevices.getDisplayMedia({
-          video: {
-            width: {
-              ideal: Math.round((p.resolution * 16) / 9),
-              max: Math.round((p.resolution * 16) / 9),
-            },
-            height: { ideal: p.resolution, max: p.resolution },
-            frameRate: { ideal: p.fps, max: p.fps },
-          },
-          audio: p.system,
-        })
+        stream = await navigator.mediaDevices.getDisplayMedia(
+          displayOptions(p, p.system && !p.screenInput),
+        )
+        if (p.system && p.screenInput && generation === this.generation) {
+          try {
+            const input = await navigator.mediaDevices.getUserMedia({
+              audio: audioSettings(p.screenInput, true, false),
+            })
+            const audio = input.getAudioTracks()[0]
+            if (!audio) throw Error()
+            stream.addTrack(audio)
+          } catch {
+            stream.getTracks().forEach((t) => t.stop())
+            if (generation === this.generation)
+              this.notice('Выбранный аудиовход недоступен. Показ не начат.')
+            return
+          }
+        }
       } else if (slot === 'camera')
         stream = await navigator.mediaDevices.getUserMedia({
           video: { height: { ideal: 720 }, frameRate: 30 },
@@ -85,7 +110,10 @@ export class Capture {
           return
         }
         stream = await navigator.mediaDevices.getUserMedia({
-          audio: audioSettings(music ? p.music : p.mic, music, p.noise),
+          audio: {
+            ...audioSettings(music ? p.music : p.mic, music, p.noise),
+            ...(!music ? { echoCancellation: p.echo, autoGainControl: p.agc } : {}),
+          },
         })
       }
       if (generation !== this.generation) {
@@ -94,12 +122,21 @@ export class Capture {
       }
       const track =
         slot === 'screen' || slot === 'camera' ? stream.getVideoTracks()[0] : stream.getAudioTracks()[0]
-      if (!track) throw Error('Missing track')
+      if (!track || track.readyState === 'ended') {
+        stream.getTracks().forEach((t) => t.stop())
+        throw Error('Missing track')
+      }
       if (slot === 'music' || slot === 'mic') {
+        if (slot === 'mic') track.enabled = !p.ptt
         const other = this.tracks[slot === 'mic' ? 'music' : 'mic']
-        if (other && other.getSettings().deviceId === track.getSettings().deviceId) {
+        const device = track.getSettings().deviceId
+        if (
+          device &&
+          (other?.getSettings().deviceId === device ||
+            this.tracks.system?.getSettings().deviceId === device)
+        ) {
           track.stop()
-          this.notice('Для микрофона и секвенсора нужны разные входы')
+          this.notice('Этот вход уже передаётся в другом потоке')
           return
         }
         track.contentHint = slot === 'music' ? 'music' : 'speech'
@@ -107,7 +144,23 @@ export class Capture {
           this.notice('Выбранный вход передаёт моно')
       }
       if (slot === 'screen') {
-        track.contentHint = p.fps === 60 ? 'motion' : 'detail'
+        const audio = stream.getAudioTracks()[0]
+        if (
+          audio &&
+          p.screenInput &&
+          [this.tracks.mic, this.tracks.music].some((t) => t?.getSettings().deviceId === p.screenInput)
+        ) {
+          stream.getTracks().forEach((t) => t.stop())
+          this.notice('Этот вход уже используется. Выберите другой источник звука.')
+          return
+        }
+        attachQuality(track, p)
+        if (audio) {
+          audio.contentHint = 'music'
+          audio.onended = () => {
+            if (this.tracks.system === audio) this.stop('system')
+          }
+        }
         this.tracks.system?.stop()
         this.tracks.system = stream.getAudioTracks()[0]
         if (p.system && !this.tracks.system)

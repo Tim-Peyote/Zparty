@@ -1,3 +1,4 @@
+import { tuneVideo } from './stream'
 import {
   roomSecret,
   profile,
@@ -71,9 +72,9 @@ class Link {
     this.pc.ontrack = (e) => {
       const slot = slots[this.pc.getTransceivers().indexOf(e.transceiver)]
       if (!slot) return
-      if ((slot === 'music' || slot === 'mic') && 'jitterBufferTarget' in e.receiver) {
+      if (slot !== 'camera' && 'jitterBufferTarget' in e.receiver) {
         try {
-          e.receiver.jitterBufferTarget = 0
+          e.receiver.jitterBufferTarget = slot === 'screen' || slot === 'system' ? 25 : 0
         } catch {
           /* optional browser hint */
         }
@@ -135,6 +136,8 @@ class Link {
           await this.sync()
           await this.describe(await this.pc.createAnswer())
         }
+        for (const [i, t] of this.transceivers.entries())
+          if (t.sender.track?.kind === 'video') await tuneVideo(t.sender, slots[i] === 'screen')
         for (const candidate of this.pending) await this.pc.addIceCandidate(candidate)
         this.pending = []
       } else if (s.ice) {
@@ -153,9 +156,15 @@ class Link {
           const id = this.room.tracks[stream]?.id
           if (!id || this.subscribed[stream] !== id) track = null
         }
-        if (t.sender.track !== track) await t.sender.replaceTrack(track)
+        if (t.sender.track === track) return
+        await t.sender.replaceTrack(track)
+        if (track?.kind === 'video') await tuneVideo(t.sender, slot === 'screen')
       }),
     )
+  }
+  async refreshScreen() {
+    const sender = this.transceivers[slots.indexOf('screen')]?.sender
+    if (sender?.track) await tuneVideo(sender, true)
   }
   async measure() {
     const stats = await this.pc.getStats()
@@ -429,6 +438,9 @@ export class Session {
       for (const key of ['screen', 'music'] as const)
         if (this.tracks[key] && link.subscribed[key] === this.tracks[key]?.id) counts[key]++
     this.events.audience(counts)
+  }
+  refreshScreen() {
+    return Promise.all([...this.links.values()].map((l) => l.refreshScreen()))
   }
   update(tracks: Tracks) {
     this.tracks = { ...tracks }

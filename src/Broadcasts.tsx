@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { AudioLines, Monitor, Users, Volume2 } from 'lucide-react'
+import { AudioLines, Monitor, Users, Volume2, VolumeX } from 'lucide-react'
 import type { Broadcast, Member } from './rtc'
 import { audioSettings } from './media'
 
@@ -45,6 +45,12 @@ export function Broadcasts({
             {music ? <AudioLines /> : <Monitor />}
             <b>{own ? 'Вы' : m.name}</b>
             <span>{music ? 'Музыка' : 'Экран'}</span>
+            {!music && !m.active.includes('system') && (
+              <span className="silent" title="Показ без звука">
+                <VolumeX />
+                Без звука
+              </span>
+            )}
             <strong>В ЭФИРЕ</strong>
             {own ? (
               <span title={music ? 'Слушатели' : 'Зрители'}>
@@ -52,7 +58,8 @@ export function Broadcasts({
                 {audience[slot]}
               </span>
             ) : (
-              active && (
+              active &&
+              (music || m.active.includes('system')) && (
                 <label className="feedVolume">
                   <Volume2 />
                   <input

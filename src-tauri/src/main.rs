@@ -106,6 +106,7 @@ fn edit_channel(
 
 fn main() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .setup(|app| {
             let path = app.path().app_data_dir()?.join("channels.json");
             let entries = fs::read(path)

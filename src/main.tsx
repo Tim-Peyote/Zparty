@@ -1,3 +1,6 @@
+import { changeQuality } from './stream'
+import { VoiceSettings, usePushToTalk } from './Voice'
+import { Screen, ScreenPicker } from './Screen'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
@@ -9,7 +12,6 @@ import {
   LockKeyhole,
   UserPlus,
   LogIn,
-  Maximize,
   MessageSquare,
   Mic,
   MicOff,
@@ -20,6 +22,7 @@ import {
   Plus,
   Send,
   SettingsIcon,
+  Settings2,
   Signal,
   Trash2,
   Users,
@@ -42,7 +45,17 @@ import { Capture, defaults, type Preferences, audioSettings } from './media'
 const presets: Channel[] = [{ id: 'default', title: 'Общая' }]
 const webUrl = 'https://tim-peyote.github.io/Zparty/'
 type Modal =
-  'account' | 'create' | 'join' | 'settings' | 'share' | 'music' | 'leave' | 'invite' | 'remove' | null
+  | 'quality'
+  | 'account'
+  | 'create'
+  | 'join'
+  | 'settings'
+  | 'share'
+  | 'music'
+  | 'leave'
+  | 'invite'
+  | 'remove'
+  | null
 const read = <T,>(key: string, fallback: T): T => {
   try {
     return JSON.parse(localStorage.getItem(key) ?? 'null') ?? fallback
@@ -93,9 +106,15 @@ function Player({
   useEffect(() => {
     const el = ref.current!
     el.srcObject = new MediaStream([track])
-    if (!video && output && el.setSinkId) void el.setSinkId(output).catch(() => el.setSinkId(''))
-    void el.play().catch(() => {})
+    if (!video && el.setSinkId && el.sinkId !== output)
+      void el.setSinkId(output).catch(() => el.setSinkId(''))
+    const resume = () => {
+      if (el.paused && el.srcObject) void el.play().catch(() => {})
+    }
+    resume()
+    document.addEventListener('click', resume)
     return () => {
+      document.removeEventListener('click', resume)
       el.srcObject = null
     }
   }, [track, output, video])
@@ -155,7 +174,10 @@ function Settings({ prefs, save }: { prefs: Preferences; save: (p: Preferences) 
     setError('')
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
-        audio: audioSettings(music ? p.music : p.mic, music, p.noise),
+        audio: {
+          ...audioSettings(music ? p.music : p.mic, music, p.noise),
+          ...(!music ? { echoCancellation: p.echo, autoGainControl: p.agc } : {}),
+        },
       })
       const t = stream.getAudioTracks()[0]
       if (!open.current) {
@@ -202,15 +224,8 @@ function Settings({ prefs, save }: { prefs: Preferences; save: (p: Preferences) 
       }}
     >
       {selector('mic', 'Микрофон')}
-      <label className="check">
-        <input
-          type="checkbox"
-          checked={p.noise}
-          onChange={(e) => set({ ...p, noise: e.target.checked })}
-        />
-        Шумоподавление микрофона
-      </label>
       {selector('output', 'Динамики или наушники')}
+      <VoiceSettings p={p} set={set} />
       {selector('music', 'Вход секвенсора · стерео')}
       <small>
         Направьте мастер-выход DAW на Loopback аудиоинтерфейса или виртуальный кабель и выберите его
@@ -312,12 +327,22 @@ function App() {
     return () => window.removeEventListener('beforeunload', close)
   }, [])
 
+  usePushToTalk(capture, local.mic, prefs, info)
   function save(p: Preferences) {
     setPrefs(p)
     localStorage.setItem('preferences', JSON.stringify({ ...p, name: 'Гость' }))
     setModal(null)
     if (room) {
-      if (local.mic && (p.mic !== prefs.mic || p.noise !== prefs.noise)) void capture.start('mic', p)
+      if (local.mic) {
+        if (p.ptt !== prefs.ptt) capture.gate(!p.ptt)
+        if (
+          p.mic !== prefs.mic ||
+          p.noise !== prefs.noise ||
+          p.echo !== prefs.echo ||
+          p.agc !== prefs.agc
+        )
+          void capture.start('mic', p)
+      }
       if (local.music && p.music !== prefs.music) capture.stop('music')
     }
   }
@@ -507,8 +532,9 @@ function App() {
               </button>
             </div>
             {[
-              ...presets,
-              ...custom,
+              ...[...presets, ...custom].filter(
+                (c) => !room || selected.id !== 'remote' || c.title !== room.title,
+              ),
               ...(room && !owner && selected.id === 'remote' ? [selected] : []),
             ].map((c) => {
               const Icon = Volume2
@@ -572,7 +598,9 @@ function App() {
                   <Signal />
                   Подключено
                 </b>
-                <small>{room.title}</small>
+                <small>
+                  {local.mic && prefs.ptt ? (local.mic.enabled ? 'В эфире' : prefs.hotkey) : room.title}
+                </small>
               </div>
               <button className="icon" onClick={disconnect} title="Отключиться">
                 <PhoneOff />
@@ -681,21 +709,12 @@ function App() {
                   adjust={(key, value) => setLevels({ ...levels, [key]: value })}
                 />
                 {main && get(main).screen && (
-                  <div className="stage">
-                    <Player track={get(main).screen!} video />
-                    <b>{main.name} · Экран</b>
-                    <button
-                      className="icon"
-                      title="На весь экран"
-                      onClick={(e) =>
-                        document.fullscreenElement
-                          ? document.exitFullscreen()
-                          : e.currentTarget.parentElement?.requestFullscreen()
-                      }
-                    >
-                      <Maximize />
-                    </button>
-                  </div>
+                  <Screen
+                    key={main.streams.screen}
+                    track={get(main).screen!}
+                    name={main.name}
+                    sound={main.active.includes('system')}
+                  />
                 )}
                 <div className={'people ' + (main ? 'strip' : '')}>
                   {members.map((m) => {
@@ -710,7 +729,11 @@ function App() {
                           <Avatar person={m} />
                         )}
                         {!mine && m.active.includes('mic') && t.mic && (
-                          <Player track={t.mic} volume={deaf ? 0 : level} output={prefs.output} />
+                          <Player
+                            track={t.mic}
+                            volume={deaf ? 0 : level * prefs.volume}
+                            output={prefs.output}
+                          />
                         )}
                         {!mine &&
                           (['music', 'system'] as const).map((s) => {
@@ -722,7 +745,7 @@ function App() {
                                 <Player
                                   key={feedKey(feed)}
                                   track={t[s]}
-                                  volume={deaf ? 0 : (levels[feedKey(feed)] ?? 1)}
+                                  volume={deaf ? 0 : (levels[feedKey(feed)] ?? 1) * prefs.volume}
                                   output={prefs.output}
                                 />
                               )
@@ -770,6 +793,16 @@ function App() {
                     <MonitorUp />
                     {local.screen ? 'Остановить' : 'Экран'}
                   </button>
+                  {local.screen && (
+                    <button
+                      className="gear"
+                      onClick={() => setModal('quality')}
+                      aria-label="Качество трансляции"
+                      title="Качество трансляции"
+                    >
+                      <Settings2 />
+                    </button>
+                  )}
                   <button className={local.music ? 'on' : ''} onClick={() => toggle('music')}>
                     <AudioLines />
                     {local.music ? 'Стоп · DAW' : 'Музыка'}
@@ -855,7 +888,8 @@ function App() {
                 invite: 'Пригласить в канал',
                 remove: 'Удалить канал?',
                 join: 'Войти по коду',
-                settings: 'Настройки',
+                settings: 'Голос и звук',
+                quality: 'Качество трансляции',
                 share: 'Показ экрана или окна',
                 music: 'Музыкальный эфир',
                 leave: 'Закрыть канал?',
@@ -950,58 +984,36 @@ function App() {
                   Закрыть для всех
                 </button>
               </>
-            ) : modal === 'share' ? (
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault()
-                  setModal(null)
-                  void capture.start('screen', share)
+            ) : modal === 'quality' ? (
+              <ScreenPicker
+                initial={share}
+                live
+                start={async (p) => {
+                  const track = local.screen
+                  if (!track) {
+                    setModal(null)
+                    return
+                  }
+                  try {
+                    await changeQuality(track, p)
+                    if (capture.tracks.screen !== track) return
+                    await session.current?.refreshScreen()
+                    setShare(p)
+                    setModal(null)
+                  } catch {
+                    info('Система не разрешила сменить качество. Попробуйте перезапустить показ.')
+                  }
                 }}
-              >
-                <div className="row">
-                  <label>
-                    Разрешение
-                    <select
-                      value={share.resolution}
-                      onChange={(e) => setShare({ ...share, resolution: +e.target.value })}
-                    >
-                      {[480, 720, 1080, 1440, 2160].map((n) => (
-                        <option key={n} value={n}>
-                          до {n}p
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                  <label>
-                    Частота кадров
-                    <select
-                      value={share.fps}
-                      onChange={(e) => setShare({ ...share, fps: +e.target.value })}
-                    >
-                      {[15, 30, 60].map((n) => (
-                        <option key={n} value={n}>
-                          {n} FPS
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                </div>
-                <label className="check">
-                  <input
-                    type="checkbox"
-                    checked={share.system}
-                    onChange={(e) => setShare({ ...share, system: e.target.checked })}
-                  />
-                  Передавать звук
-                </label>
-                {share.system && (
-                  <small>
-                    Выберите звук в системном окне. При захвате всего экрана могут быть слышны
-                    уведомления и звонок.
-                  </small>
-                )}
-                <button className="primary">Начать показ</button>
-              </form>
+              />
+            ) : modal === 'share' ? (
+              <ScreenPicker
+                initial={share}
+                start={(p) => {
+                  setModal(null)
+                  setShare(p)
+                  void capture.start('screen', p)
+                }}
+              />
             ) : (
               <form
                 onSubmit={(e) => {
