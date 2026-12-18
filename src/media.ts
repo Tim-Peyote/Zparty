@@ -1,3 +1,4 @@
+import { deviceOf, disposeTrack, microphone, setStudio } from './microphone'
 import { attachQuality, type Surface } from './stream'
 import type { Slot, Tracks } from './rtc'
 
@@ -15,6 +16,8 @@ export type Preferences = {
   volume: number
   ptt: boolean
   hotkey: string
+  neural: boolean
+  studio: boolean
   noise: boolean
   resolution: number
   fps: number
@@ -31,6 +34,8 @@ export const defaults: Preferences = {
   mic: '',
   output: '',
   music: '',
+  neural: true,
+  studio: false,
   noise: true,
   echo: true,
   agc: true,
@@ -80,9 +85,29 @@ export class Capture {
     mic.enabled = open
     this.changed({ ...this.tracks })
   }
+  updateVoice(p: Preferences, old: Preferences) {
+    const mic = this.tracks.mic
+    if (!mic && !this.pending.has('mic')) return
+    const reset =
+      p.mic !== old.mic ||
+      p.noise !== old.noise ||
+      p.neural !== old.neural ||
+      p.echo !== old.echo ||
+      p.agc !== old.agc
+    if (!reset && p.studio === old.studio && p.ptt === old.ptt) return
+    if (p.ptt !== old.ptt) this.gate(!p.ptt)
+    if (
+      !reset &&
+      mic &&
+      !this.pending.has('mic') &&
+      (p.studio === old.studio || setStudio(mic, p.studio, p.agc))
+    )
+      return
+    void this.start('mic', p)
+  }
   stop(slot: Slot) {
     this.pending.delete(slot)
-    this.tracks[slot]?.stop()
+    disposeTrack(this.tracks[slot])
     delete this.tracks[slot]
     if (slot === 'screen') {
       this.tracks.system?.stop()
@@ -93,7 +118,7 @@ export class Capture {
   clear() {
     this.generation++
     this.pending.clear()
-    Object.values(this.tracks).forEach((t) => t?.stop())
+    Object.values(this.tracks).forEach(disposeTrack)
     this.tracks = {}
   }
   // Move locally previewed devices into the call only on explicit join.
@@ -117,7 +142,7 @@ export class Capture {
     this.changed({ ...this.tracks })
   }
   async start(slot: Exclude<Slot, 'system'>, p: Preferences, display?: MediaStream) {
-    if (this.pending.has(slot)) {
+    if (slot !== 'mic' && this.pending.has(slot)) {
       display?.getTracks().forEach((t) => t.stop())
       return
     }
@@ -138,7 +163,7 @@ export class Capture {
             if (!audio) throw Error()
             stream.addTrack(audio)
           } catch {
-            stream.getTracks().forEach((t) => t.stop())
+            stream.getTracks().forEach(disposeTrack)
             if (generation === this.generation)
               this.notice('Выбранный аудиовход недоступен. Показ не начат.')
             return
@@ -152,44 +177,47 @@ export class Capture {
         stream = await navigator.mediaDevices.getUserMedia({
           video: cameraSettings(p.camera),
         })
-      else {
-        const music = slot === 'music'
-        if (music && !p.music) {
+      else if (slot === 'mic') {
+        stream = await microphone(p, (text) => {
+          if (
+            generation === this.generation &&
+            (this.pending.get(slot) === ticket || !this.pending.has(slot))
+          )
+            this.notice(text)
+        })
+      } else {
+        if (!p.music) {
           this.notice('Сначала выберите вход секвенсора')
           return
         }
         stream = await navigator.mediaDevices.getUserMedia({
-          audio: {
-            ...audioSettings(music ? p.music : p.mic, music, p.noise),
-            ...(!music ? { echoCancellation: p.echo, autoGainControl: p.agc } : {}),
-          },
+          audio: audioSettings(p.music, true, false),
         })
       }
       if (generation !== this.generation || this.pending.get(slot) !== ticket) {
-        stream.getTracks().forEach((t) => t.stop())
+        stream.getTracks().forEach(disposeTrack)
         return
       }
       const track =
         slot === 'screen' || slot === 'camera' ? stream.getVideoTracks()[0] : stream.getAudioTracks()[0]
       if (!track || track.readyState === 'ended') {
-        stream.getTracks().forEach((t) => t.stop())
+        stream.getTracks().forEach(disposeTrack)
         throw Error('Missing track')
       }
       if (slot === 'music' || slot === 'mic') {
+        const other = this.tracks[slot === 'mic' ? 'music' : 'mic']
+        const device = deviceOf(track)
+        if (
+          device &&
+          (deviceOf(other) === device || this.tracks.system?.getSettings().deviceId === device)
+        ) {
+          disposeTrack(track)
+          this.notice('Этот вход уже передаётся в другом потоке')
+          return
+        }
         if (slot === 'mic') {
           this.desired = !p.ptt
           track.enabled = this.desired && !this.checking
-        }
-        const other = this.tracks[slot === 'mic' ? 'music' : 'mic']
-        const device = track.getSettings().deviceId
-        if (
-          device &&
-          (other?.getSettings().deviceId === device ||
-            this.tracks.system?.getSettings().deviceId === device)
-        ) {
-          track.stop()
-          this.notice('Этот вход уже передаётся в другом потоке')
-          return
         }
         track.contentHint = slot === 'music' ? 'music' : 'speech'
         if (slot === 'music' && track.getSettings().channelCount === 1)
@@ -200,9 +228,9 @@ export class Capture {
         if (
           audio &&
           p.screenInput &&
-          [this.tracks.mic, this.tracks.music].some((t) => t?.getSettings().deviceId === p.screenInput)
+          [this.tracks.mic, this.tracks.music].some((t) => deviceOf(t) === p.screenInput)
         ) {
-          stream.getTracks().forEach((t) => t.stop())
+          stream.getTracks().forEach(disposeTrack)
           this.notice('Этот вход уже используется. Выберите другой источник звука.')
           return
         }
@@ -218,14 +246,14 @@ export class Capture {
         if (p.system && !this.tracks.system)
           this.notice('Системный звук недоступен. Передаётся только видео.')
       }
-      this.tracks[slot]?.stop()
+      disposeTrack(this.tracks[slot])
       this.tracks[slot] = track
       track.onended = () => {
         if (this.tracks[slot] === track) this.stop(slot)
       }
       this.changed({ ...this.tracks })
     } catch {
-      if (generation === this.generation)
+      if (generation === this.generation && this.pending.get(slot) === ticket)
         this.notice(
           slot === 'screen'
             ? 'Показ отменён или нет доступа к записи экрана'

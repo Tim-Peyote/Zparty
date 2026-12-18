@@ -10,6 +10,7 @@ import { useEffect, useRef, useState, type ReactNode, type CSSProperties } from 
 import { createRoot } from 'react-dom/client'
 import {
   AudioLines,
+  Radio,
   Copy,
   PanelLeft,
   ArrowRight,
@@ -190,6 +191,7 @@ function Lobby({
   tracks,
   reset,
   saveName,
+  join,
   connect,
 }: {
   prefs: Preferences
@@ -199,6 +201,7 @@ function Lobby({
   preview: Capture
   tracks: Tracks
   reset: () => void
+  join: (name: string) => void
   saveName: (name: string) => void
   connect: (name: string, preview: Tracks) => void
 }) {
@@ -300,6 +303,10 @@ function Lobby({
             />
             {!identity && <Pencil />}
           </label>
+          <button className="joinCode" type="button" onClick={() => join(guestName)}>
+            <LogIn />
+            Войти по коду
+          </button>
           <button className="joinNow" disabled={pending}>
             Подключиться <ArrowRight />
           </button>
@@ -420,29 +427,13 @@ function App() {
     localStorage.setItem('preferences', JSON.stringify({ ...p, name: 'Гость' }))
     setModal(null)
     if (room) {
-      if (local.mic) {
-        if (p.ptt !== prefs.ptt) capture.gate(!p.ptt)
-        if (
-          p.mic !== prefs.mic ||
-          p.noise !== prefs.noise ||
-          p.echo !== prefs.echo ||
-          p.agc !== prefs.agc
-        )
-          void capture.start('mic', p)
-      }
-
+      capture.updateVoice(p, prefs)
       if (local.camera && p.camera !== prefs.camera) void capture.start('camera', p)
       if (!local.screen) setShare(p)
     } else {
       if (previewDevices.tracks.camera && p.camera !== prefs.camera)
         void previewDevices.start('camera', p)
-      if (
-        previewDevices.tracks.mic &&
-        ['mic', 'noise', 'echo', 'agc', 'ptt'].some(
-          (k) => p[k as keyof Preferences] !== prefs[k as keyof Preferences],
-        )
-      )
-        void previewDevices.start('mic', p)
+      previewDevices.updateVoice(p, prefs)
     }
   }
   function leave() {
@@ -635,6 +626,21 @@ function App() {
   }
   const currentMic = room ? local.mic : previewTracks.mic
   const sideControls = !compact && !collapsed
+  const studioToggle = (
+    <button
+      type="button"
+      aria-pressed={prefs.studio}
+      aria-label="Студийный голос"
+      className="studioQuick icon"
+      title={prefs.studio ? 'Выключить студийный голос' : 'Включить студийный голос'}
+      onClick={() => {
+        save({ ...prefs, studio: !prefs.studio })
+        sounds.play('switch')
+      }}
+    >
+      <Radio />
+    </button>
+  )
   const controls = (
     <>
       <div className="quickPair">
@@ -690,6 +696,7 @@ function App() {
             />
           )}
       </div>
+      {sideControls && studioToggle}
     </>
   )
   const activeChannel = room ? selected : selected.id === 'remote' ? presets[0] : selected
@@ -811,11 +818,15 @@ function App() {
                 </div>
               )
             })}
-            <div className="divider" />
-            <button className="sideJoin" onClick={join}>
-              <LogIn />
-              Войти по коду
-            </button>
+            {room && (
+              <>
+                <div className="divider" />
+                <button className="sideJoin" onClick={join}>
+                  <LogIn />
+                  Войти по коду
+                </button>
+              </>
+            )}
           </div>
           <div className="profileBar">
             <button
@@ -874,6 +885,7 @@ function App() {
                 Войти в аккаунт
               </button>
             )}
+            {!sideControls && studioToggle}
             {room && (
               <>
                 <span className="count" title="Участники">
@@ -911,6 +923,10 @@ function App() {
                   setPreviewTracks({})
                 }}
                 settings={() => setModal('settings')}
+                join={(guest) => {
+                  join()
+                  setName(guest)
+                }}
                 saveName={(name) => setPrefs((old) => ({ ...old, name }))}
                 connect={(name, tracks) => connect(activeChannel, name, '', tracks)}
               />
@@ -945,11 +961,14 @@ function App() {
                       focus={() => focusTile('screen')}
                       name={main.name}
                       source={surfaceName(main.surface)}
-                      sound={main.active.includes('system')}
+                      sound={main.active.includes('system') ? get(main).system : undefined}
+                      master={deaf ? 0 : prefs.volume}
+                      output={prefs.output}
                     />
                   )}
                   {members.map((m) => {
                     const mine = self === m.id,
+                      musicFeed = playing(m, 'music'),
                       t = get(m),
                       level = levels[m.id] ?? 1
                     return (
@@ -985,22 +1004,14 @@ function App() {
                             output={prefs.output}
                           />
                         )}
-                        {!mine &&
-                          (['music', 'system'] as const).map((s) => {
-                            const feed = playing(m, s === 'system' ? 'screen' : 'music')
-                            return (
-                              feed &&
-                              t[s] &&
-                              m.active.includes(s) && (
-                                <Player
-                                  key={feedKey(feed)}
-                                  track={t[s]}
-                                  volume={deaf ? 0 : (levels[feedKey(feed)] ?? 1) * prefs.volume}
-                                  output={prefs.output}
-                                />
-                              )
-                            )
-                          })}
+                        {!mine && musicFeed && t.music && m.active.includes('music') && (
+                          <Player
+                            key={feedKey(musicFeed)}
+                            track={t.music}
+                            volume={deaf ? 0 : (levels[feedKey(musicFeed)] ?? 1) * prefs.volume}
+                            output={prefs.output}
+                          />
+                        )}
                         {!mine && latency[m.id] != null && (
                           <span className="ping" title="Время прохождения сигнала туда и обратно">
                             <Signal />
@@ -1199,7 +1210,8 @@ function App() {
             ) : modal === 'invite' && room ? (
               <div className="inviteBody">
                 <small>
-                  Передайте код тем, кого хотите видеть в канале. Он действует до конца звонка.
+                  Отправьте ссылку друзьям или попросите их нажать «Войти по коду». Приглашение действует
+                  до конца звонка.
                 </small>
                 <button
                   title="Скопировать код"
@@ -1220,7 +1232,7 @@ function App() {
                   onClick={async () => {
                     try {
                       await navigator.clipboard.writeText(webUrl + '#' + pretty(room.code))
-                      info('Код скопирован')
+                      info('Ссылка скопирована')
                     } catch {
                       info('Буфер обмена недоступен')
                     }
@@ -1347,7 +1359,7 @@ function App() {
                       maxLength={160}
                       value={code}
                       onChange={(e) => setCode(e.target.value.split('#').pop()!)}
-                      placeholder="XXXX-XXXX-XXXX-XXXX"
+                      placeholder="Вставьте код или ссылку"
                     />
                   </label>
                 )}
@@ -1384,7 +1396,7 @@ function App() {
                 </button>
               </form>
             )}
-            {notice && <p className={notice === 'Код скопирован' ? 'success' : 'warn'}>{notice}</p>}
+            {notice && <p className={notice.includes('скопирован') ? 'success' : 'warn'}>{notice}</p>}
           </Dialog>
         )
       )}

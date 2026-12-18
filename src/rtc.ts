@@ -83,6 +83,9 @@ async function tuneSender(sender: RTCRtpSender, slot: Slot) {
 class Link {
   pc = new RTCPeerConnection(config)
   subscribed: Streams = {}
+  // The screen and its sound share an MSID so WebRTC can align playout.
+  // Voice and instruments retain independent low-latency jitter buffers.
+  private presentation = new MediaStream()
   private transceivers: RTCRtpTransceiver[] = []
   private pending: RTCIceCandidateInit[] = []
   private queue = Promise.resolve()
@@ -117,6 +120,7 @@ class Link {
       this.transceivers = slots.map((s) =>
         this.pc.addTransceiver(['camera', 'screen'].includes(s) ? 'video' : 'audio', {
           direction: 'sendrecv',
+          streams: s === 'screen' || s === 'system' ? [this.presentation] : [],
         }),
       )
       this.enqueue(async () => {
@@ -164,7 +168,10 @@ class Link {
         await this.pc.setRemoteDescription(s.desc)
         if (!this.offerer) {
           this.transceivers = this.pc.getTransceivers()
-          this.transceivers.forEach((t) => (t.direction = 'sendrecv'))
+          this.transceivers.forEach((t, i) => {
+            t.direction = 'sendrecv'
+            if (slots[i] === 'screen' || slots[i] === 'system') t.sender.setStreams?.(this.presentation)
+          })
           await this.sync()
           await preferHardware(this.transceivers[slots.indexOf('screen')])
           await this.describe(await this.pc.createAnswer())

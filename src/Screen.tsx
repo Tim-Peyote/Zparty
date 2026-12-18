@@ -274,6 +274,8 @@ export function Screen({
   name,
   source,
   sound,
+  output,
+  master,
   volume,
   adjust,
 }: {
@@ -284,7 +286,9 @@ export function Screen({
   focus: () => void
   name: string
   source: string
-  sound: boolean
+  sound?: MediaStreamTrack
+  output: string
+  master: number
 }) {
   const ref = useRef<HTMLVideoElement>(null)
   const [full, fullscreen] = useState(false)
@@ -304,11 +308,25 @@ export function Screen({
   const [blocked, setBlocked] = useState(false)
   useEffect(() => {
     const video = ref.current!
-    video.srcObject = new MediaStream([track])
-    void video.play().catch(() => setBlocked(true))
+    video.volume = master * volume
+    video.muted = !sound || video.volume === 0
+  }, [master, volume, sound])
+  useEffect(() => {
+    const video = ref.current!
+    if (video.setSinkId && video.sinkId !== output)
+      void video.setSinkId(output).catch(() => video.setSinkId('').catch(() => {}))
+  }, [output])
+  useEffect(() => {
+    const video = ref.current!
+    // Keep the presentation in one playback element, including fullscreen.
+    let alive = true
+    video.srcObject = new MediaStream(sound ? [track, sound] : [track])
+    setBlocked(false)
+    void video.play().catch(() => {
+      if (alive) setBlocked(true)
+    })
     let frames = 0,
       at = performance.now()
-    let alive = true
     const sample = async () => {
       const now = performance.now()
       const quality = video.getVideoPlaybackQuality?.()
@@ -333,7 +351,7 @@ export function Screen({
       document.removeEventListener('fullscreenchange', update)
       video.srcObject = null
     }
-  }, [track])
+  }, [track, sound])
   function toggle() {
     const video = ref.current!
     if (document.fullscreenElement) void document.exitFullscreen()
@@ -351,7 +369,6 @@ export function Screen({
       <video
         ref={ref}
         autoPlay
-        muted
         playsInline
         onDoubleClick={toggle}
         onClick={() => {

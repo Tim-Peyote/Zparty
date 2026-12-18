@@ -101,9 +101,9 @@ export function bitrateLimit({ resolution, fps }: Quality) {
     resolution >= 2160
       ? 48
       : resolution >= 1440
-        ? 26
+        ? 36
         : resolution >= 1080
-          ? 15
+          ? 24
           : resolution >= 720
             ? 8
             : 4

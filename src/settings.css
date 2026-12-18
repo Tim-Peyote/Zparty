@@ -532,3 +532,136 @@ dialog:has(.preferences) {
   text-align: right;
   font-variant-numeric: tabular-nums;
 }
+.joinStrip {
+  gap: 10px;
+}
+.joinCode {
+  height: 54px;
+  padding: 0 15px;
+  border-radius: 14px;
+  color: var(--ink);
+  background: var(--raised);
+  border: 1px solid var(--edge);
+  font-size: 14px;
+  font-weight: 550;
+  white-space: nowrap;
+}
+.joinCode svg,
+.giphyLink svg {
+  width: 17px;
+  height: 17px;
+}
+.joinCode:hover,
+.giphyLink:hover {
+  background: var(--wash);
+  border-color: var(--quiet);
+}
+.workspace .studioQuick[aria-pressed='true'] {
+  color: var(--signal);
+  background: color-mix(in srgb, var(--signal) 12%, transparent);
+}
+.workspace .profileBar .studioQuick {
+  padding: 5px;
+  width: 29px;
+  height: 34px;
+}
+.workspace .profileBar .studioQuick svg {
+  width: 18px;
+}
+.workspace .profileBar:has(.studioQuick) .me span:last-child {
+  display: none;
+}
+.workspace .profileBar:has(.studioQuick) {
+  justify-content: space-between;
+}
+.workspace .profileBar:has(.studioQuick) .me {
+  flex: none;
+}
+.processing {
+  padding: 12px 14px;
+  display: grid;
+  gap: 6px;
+  border: 1px solid var(--lineSoft);
+  background: var(--wash);
+  border-radius: 12px;
+}
+.studioOption span,
+.giphyLink {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.studioOption:has(input:checked) svg {
+  color: var(--signal);
+}
+.processing small {
+  font-size: 12px;
+  line-height: 1.45;
+}
+.workspace ~ dialog .preferences {
+  height: min(738px, 92dvh - 4px);
+}
+.prefBody:has(.processing) {
+  gap: 13px;
+}
+.mediaPanel:has(.gifExternal):not(:has(.gifList button)) {
+  height: auto;
+  max-height: min(350px, 60dvh);
+}
+.gifExternal {
+  display: grid;
+  gap: 10px;
+  padding: 5px 3px;
+}
+.giphyLink,
+.gifMore {
+  border: 1px solid var(--edge);
+  border-radius: 9px;
+  justify-content: center;
+  text-decoration: none;
+  padding: 10px 12px;
+  color: var(--ink);
+  font-size: 13px;
+  background: var(--wash);
+  font-weight: 550;
+}
+.gifMore {
+  width: 100%;
+  margin-top: 8px;
+}
+.gifExternal small,
+.mediaPanel .pickerScroll > small {
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--quiet);
+}
+@container (max-width:500px) {
+  .joinStrip {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 9px;
+  }
+  .nameField {
+    grid-column: span 2;
+  }
+  .joinCode,
+  .joinNow {
+    padding: 0 5px;
+    font-size: 13px;
+    gap: 5px;
+  }
+  .joinNow svg,
+  .joinCode svg {
+    width: 15px;
+  }
+}
+@media (max-width: 510px) {
+  .workspace ~ dialog .noiseMode button {
+    font-size: 11px;
+  }
+  .workspace header:has(.studioQuick) .invite {
+    font-size: 0;
+    gap: 0;
+    padding: 8px;
+  }
+}

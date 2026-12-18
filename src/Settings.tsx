@@ -1,3 +1,4 @@
+import { disposeTrack, microphone, setStudio } from './microphone'
 import { useEffect, useRef, useState, type CSSProperties } from 'react'
 import {
   AudioLines,
@@ -136,7 +137,7 @@ export function Settings({
   const [listening, monitor] = useState(false)
   function stop() {
     version.current++
-    source.current?.getTracks().forEach((t) => t.stop())
+    source.current?.getTracks().forEach(disposeTrack)
     source.current = undefined
     if (soundTest.current) soundTest.current.srcObject = null
     testing(false)
@@ -148,7 +149,7 @@ export function Settings({
   useEffect(
     () => () => {
       version.current++
-      source.current?.getTracks().forEach((t) => t.stop())
+      source.current?.getTracks().forEach(disposeTrack)
       testing(false)
     },
     [],
@@ -162,18 +163,18 @@ export function Settings({
     wait(true)
     report('')
     try {
-      const stream = await navigator.mediaDevices.getUserMedia(
-        camera
-          ? { video: cameraSettings(p.camera) }
-          : {
-              audio: {
-                ...audioSettings(music ? p.music : p.mic, music, p.noise),
-                ...(!music ? { echoCancellation: p.echo, autoGainControl: p.agc } : {}),
-              },
-            },
-      )
+      const stream =
+        camera || music
+          ? await navigator.mediaDevices.getUserMedia(
+              camera
+                ? { video: cameraSettings(p.camera) }
+                : { audio: audioSettings(p.music, true, false) },
+            )
+          : await microphone(p, (text) => {
+              if (request === version.current) report(text)
+            })
       if (request !== version.current) {
-        stream.getTracks().forEach((t) => t.stop())
+        stream.getTracks().forEach(disposeTrack)
         return
       }
       if (!camera) testing(true)
@@ -318,6 +319,14 @@ export function Settings({
               <VoiceSettings
                 p={p}
                 set={(next) => {
+                  if (
+                    test &&
+                    next.studio !== p.studio &&
+                    setStudio(test.getAudioTracks()[0], next.studio, next.agc)
+                  ) {
+                    set(next)
+                    return
+                  }
                   stop()
                   set(next)
                 }}

@@ -46,6 +46,8 @@ jobs:
         shell: bash
       - run: npm ci
       - run: npm run dist -- --target ${{ matrix.target }} --bundles ${{ matrix.bundle }}
+        env:
+          VITE_GIPHY_API_KEY: ${{ secrets.VITE_GIPHY_API_KEY }}
       - if: matrix.target == 'aarch64-apple-darwin'
         run: cargo test --release --locked --target aarch64-apple-darwin --features tauri/custom-protocol --manifest-path src-tauri/Cargo.toml
       - name: Collect installer

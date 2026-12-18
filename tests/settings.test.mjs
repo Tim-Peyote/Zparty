@@ -1,12 +1,12 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { chromium } from 'playwright'
-import { createServer } from 'vite'
+import { preview } from 'vite'
 
 test('settings, local audio checks, keyboard selection and feedback', { timeout: 60000 }, async (t) => {
-  const server = await createServer({ server: { host: '127.0.0.1', port: 0 } })
-  await server.listen()
-  t.after(() => server.close())
+  // Exercise the bundled worklet too. Its module loader differs from Vite dev.
+  const server = await preview({ preview: { host: '127.0.0.1', port: 0 } })
+  t.after(() => server.httpServer.close())
   const browser = await chromium.launch({
     channel: process.env.CI ? undefined : 'chrome',
     args: [
@@ -91,8 +91,23 @@ test('settings, local audio checks, keyboard selection and feedback', { timeout:
     await p.getByText('Автоматическая регулировка усиления', { exact: true }).click()
     await p.getByText('Подавление эха', { exact: true }).click()
   }
+  await click('Проверить микрофон')
+  await p.getByText('Слышать себя').click()
+  await p.waitForFunction(() => document.querySelector('.preferences audio')?.srcObject)
+  assert.ok(
+    await p.evaluate(
+      () =>
+        document.querySelector('.preferences audio').srcObject.getAudioTracks()[0] !==
+        window.probe.getAudioTracks()[0],
+    ),
+  )
+  await p.getByRole('checkbox', { name: 'Студийный голос' }).check()
+  assert.ok(await p.evaluate(() => !!document.querySelector('.preferences audio').srcObject))
+  await p.getByRole('checkbox', { name: 'Студийный голос' }).uncheck()
+  await click('Остановить проверку')
+  await click('Стандартное')
   await check(true)
-  await p.getByText('Шумоподавление', { exact: true }).click()
+  await click('Выкл.')
   await check(false)
   await click('Звуки')
   const before = await p.evaluate(() => window.cues.length)

@@ -104,6 +104,34 @@ fn edit_channel(
     Ok(next)
 }
 
+#[tauri::command]
+fn open_giphy(query: String) -> Result<(), String> {
+    let mut url = tauri::Url::parse("https://giphy.com/").unwrap();
+    let term = query.split_whitespace().collect::<Vec<_>>().join("-");
+    if !term.is_empty() {
+        url.path_segments_mut().unwrap().push("search").push(&term);
+    }
+    #[cfg(target_os = "windows")]
+    let mut command = {
+        let mut cmd = std::process::Command::new("rundll32.exe");
+        cmd.arg("url.dll,FileProtocolHandler");
+        cmd
+    };
+    #[cfg(target_os = "macos")]
+    let mut command = std::process::Command::new("/usr/bin/open");
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    let mut command = std::process::Command::new("xdg-open");
+    command
+        .arg(url.as_str())
+        .spawn()
+        .map(|mut child| {
+            std::thread::spawn(move || {
+                let _ = child.wait();
+            });
+        })
+        .map_err(|e| e.to_string())
+}
+
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
@@ -120,7 +148,8 @@ fn main() {
             admission,
             digest,
             channels,
-            edit_channel
+            edit_channel,
+            open_giphy
         ])
         .run(tauri::generate_context!())
         .expect("ZParty failed to start")

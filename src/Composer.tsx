@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import {
   Car,
+  ExternalLink,
   Cat,
   Flag,
   Hand,
@@ -12,7 +13,9 @@ import {
   Trophy,
   Utensils,
 } from 'lucide-react'
-import { apiKey, gifUrl, reactions, searchGifs, validGif, type Gif } from './gifs'
+import { apiKey, gifUrl, gifFromLink, providerSearch, searchGifs, validGif, type Gif } from './gifs'
+import { invoke } from '@tauri-apps/api/core'
+import { native } from './native'
 
 declare const __EMOJI_GROUPS__: string[][]
 const groups = __EMOJI_GROUPS__
@@ -97,27 +100,89 @@ function EmojiPanel({ insert }: { insert: (emoji: string) => void }) {
 
 function GifPanel({ send }: { send: (gif: Gif) => void }) {
   const [query, change] = useState('')
-  const [results, set] = useState<Gif[]>()
+  const [results, set] = useState<Gif[]>([])
+  const [page, go] = useState(0)
+  const [more, setMore] = useState(0)
+  const [error, report] = useState('')
+  const [retry, again] = useState(0)
+  const [loading, wait] = useState(!!apiKey)
   const [failed, markFailed] = useState<Set<string>>(() => new Set())
-  const q = query.toLowerCase().trim()
+  const q = query.trim()
+  const pasted = gifFromLink(q)
+  const link = /^https?:\/\//i.test(q)
+  const remote = !!apiKey && !link
+  const items = pasted ? [pasted] : results
+  function search(value: string) {
+    if (value.trim() !== q) {
+      set([])
+      go(0)
+      setMore(0)
+      report('')
+      markFailed(new Set())
+      wait(!!apiKey)
+    }
+    change(value)
+  }
   useEffect(() => {
-    if (!apiKey) return
+    if (!remote) return
     const c = new AbortController()
+    let expired = false
+    wait(true)
+    report('')
+    const timeout = setTimeout(() => {
+      expired = true
+      c.abort()
+      wait(false)
+      report('GIPHY не отвечает')
+    }, 9500)
     const timer = setTimeout(
-      () =>
-        void searchGifs(q, c.signal)
-          .then((items) => {
-            if (!c.signal.aborted) set(items)
+      () => {
+        void searchGifs(q, c.signal, page)
+          .then(({ items, next }) => {
+            if (c.signal.aborted) return
+            set((old) =>
+              page ? [...old, ...items.filter((g) => !old.some((o) => o.id === g.id))] : items,
+            )
+            setMore(next)
           })
-          .catch(() => {}),
-      300,
+          .catch((e) => {
+            if (!c.signal.aborted)
+              report(
+                e.message === '429'
+                  ? 'Лимит GIPHY исчерпан. Попробуйте позже.'
+                  : 'Не удалось загрузить GIF с GIPHY',
+              )
+          })
+          .finally(() => {
+            clearTimeout(timeout)
+            if (!c.signal.aborted && !expired) wait(false)
+          })
+      },
+      q && !page ? 300 : 0,
     )
     return () => {
       clearTimeout(timer)
+      clearTimeout(timeout)
       c.abort()
     }
-  }, [q])
-  const items = results ?? reactions.filter((g) => (g.title + ' ' + g.tags).toLowerCase().includes(q))
+  }, [q, remote, page, retry])
+  const external = (
+    <a
+      className="giphyLink"
+      target="_blank"
+      rel="noopener noreferrer"
+      href={providerSearch(q)}
+      onClick={(e) => {
+        if (native) {
+          e.preventDefault()
+          void invoke('open_giphy', { query: q }).catch(() => report('Не удалось открыть браузер'))
+        }
+      }}
+    >
+      {q ? 'Искать на GIPHY' : 'Открыть GIPHY'}
+      <ExternalLink />
+    </a>
+  )
   return (
     <>
       <label className="gifSearch">
@@ -125,25 +190,40 @@ function GifPanel({ send }: { send: (gif: Gif) => void }) {
         <input
           autoFocus
           aria-label="Поиск GIF"
-          placeholder="Поиск GIF"
+          maxLength={1024}
+          placeholder="Поиск GIF или ссылка GIPHY"
           value={query}
-          onChange={(e) => {
-            change(e.target.value)
-            set(undefined)
+          onChange={(e) => search(e.target.value)}
+          onPaste={(e) => {
+            const s = e.clipboardData.getData('text')
+            if (gifFromLink(s)) {
+              e.preventDefault()
+              search(s)
+            }
           }}
           onKeyDown={(e) => {
-            if (e.key === 'Enter') e.preventDefault()
+            if (e.key === 'Enter') {
+              e.preventDefault()
+              if (pasted) send(pasted)
+              else if (!remote && !link)
+                e.currentTarget
+                  .closest('.mediaPanel')
+                  ?.querySelector<HTMLAnchorElement>('.giphyLink')
+                  ?.click()
+            }
           }}
         />
       </label>
       <div className="pickerScroll" key={q}>
-        {items.length === 0 ? (
-          <small>Ничего не найдено</small>
+        {link && !pasted ? (
+          <small>Вставьте прямую ссылку на GIF с GIPHY.</small>
         ) : (
-          items.every((g) => failed.has(g.id)) && (
-            <button type="button" onClick={() => markFailed(new Set())}>
-              Загрузить GIF ещё раз
-            </button>
+          !remote &&
+          !pasted && (
+            <div className="gifExternal">
+              {external}
+              <small>Скопируйте ссылку на GIF и вставьте сюда или в чат.</small>
+            </div>
           )
         )}
         <div className="gifList">
@@ -167,8 +247,35 @@ function GifPanel({ send }: { send: (gif: Gif) => void }) {
               </button>
             ))}
         </div>
+        {remote && loading && <small role="status">Загрузка GIF…</small>}
+        {remote && !loading && !error && !items.length && (
+          <small role="status">GIPHY не нашёл GIF по этому запросу.</small>
+        )}
+        {error && (
+          <div className="gifExternal">
+            <small role="alert">{error}</small>
+            {remote && (
+              <>
+                <button type="button" onClick={() => again((v) => v + 1)}>
+                  Повторить
+                </button>
+                {external}
+              </>
+            )}
+          </div>
+        )}
+        {items.length > 0 && items.every((g) => failed.has(g.id)) && (
+          <button type="button" onClick={() => markFailed(new Set())}>
+            Загрузить GIF ещё раз
+          </button>
+        )}
+        {!!more && !error && !loading && (
+          <button type="button" className="gifMore" onClick={() => go(more)}>
+            Показать ещё
+          </button>
+        )}
       </div>
-      <span className="attribution">Powered by GIPHY</span>
+      {(remote || pasted) && <span className="attribution">Powered by GIPHY</span>}
     </>
   )
 }
@@ -242,7 +349,9 @@ export function Composer({
       onSubmit={(e) => {
         e.preventDefault()
         if (draft.trim()) {
-          send(draft)
+          const gif = gifFromLink(draft)
+          if (gif) send(gif.title, gif.id)
+          else send(draft)
           edit('')
           show(null)
           input.current?.focus()

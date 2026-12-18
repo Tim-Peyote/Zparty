@@ -1,3 +1,4 @@
+import { Radio } from 'lucide-react'
 import { Choice } from './Choice'
 import { useEffect } from 'react'
 import { register, unregister } from '@tauri-apps/plugin-global-shortcut'
@@ -32,23 +33,61 @@ export function VoiceSettings({ p, set }: { p: Preferences; set: (p: Preferences
           </small>
         </>
       )}
-      <h3>Обработка голоса</h3>
-      {(
-        [
-          ['noise', 'Шумоподавление'],
-          ['echo', 'Подавление эха'],
-          ['agc', 'Автоматическая регулировка усиления'],
-        ] as const
-      ).map(([key, title]) => (
-        <label key={key} className="check">
+      <div className="processing">
+        <label className="check studioOption">
           <input
             type="checkbox"
-            checked={p[key]}
-            onChange={(e) => set({ ...p, [key]: e.target.checked })}
+            aria-label="Студийный голос"
+            checked={p.studio}
+            onChange={(e) => set({ ...p, studio: e.target.checked })}
           />
-          {title}
+          <span>
+            <Radio />
+            Студийный голос
+          </span>
         </label>
-      ))}
+        <small>Эквалайзер, компрессор, смягчение свистящих и ограничение пиков.</small>
+      </div>
+      <fieldset>
+        <legend>Шумоподавление</legend>
+        <div className="segmented noiseMode" role="group" aria-label="Шумоподавление">
+          <button type="button" aria-pressed={!p.noise} onClick={() => set({ ...p, noise: false })}>
+            Выкл.
+          </button>
+          <button
+            type="button"
+            aria-pressed={p.noise && !p.neural}
+            onClick={() => set({ ...p, noise: true, neural: false })}
+          >
+            Стандартное
+          </button>
+          <button
+            type="button"
+            aria-pressed={p.noise && p.neural}
+            onClick={() => set({ ...p, noise: true, neural: true })}
+          >
+            Нейросеть
+          </button>
+        </div>
+      </fieldset>
+      <label className="check">
+        <input
+          type="checkbox"
+          checked={p.echo}
+          onChange={(e) => set({ ...p, echo: e.target.checked })}
+        />
+        Подавление эха
+      </label>
+      {!p.studio && (
+        <label className="check">
+          <input
+            type="checkbox"
+            checked={p.agc}
+            onChange={(e) => set({ ...p, agc: e.target.checked })}
+          />
+          Автоматическая регулировка усиления
+        </label>
+      )}
     </>
   )
 }

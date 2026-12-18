@@ -36,6 +36,12 @@ test('opt-in screen and music, then eight clients in one channel', { timeout: 13
       if (m.type() === 'error') console.error(m.text().slice(0, 300))
     })
     await p.addInitScript(() => {
+      const gum = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices)
+      navigator.mediaDevices.getUserMedia = async (opts) => {
+        const media = await gum(opts)
+        if (opts.audio?.channelCount?.ideal === 1) window.micInput = media.getAudioTracks()[0]
+        return media
+      }
       window.pcs = []
       const RTC = window.RTCPeerConnection
       window.RTCPeerConnection = class extends RTC {
@@ -95,6 +101,7 @@ test('opt-in screen and music, then eight clients in one channel', { timeout: 13
   assert.equal(await button(preview, 'Микрофон').getAttribute('aria-pressed'), 'true')
   await click(preview, 'Выйти')
   await preview.waitForFunction(() => window.previewCam.readyState === 'ended')
+  await preview.waitForFunction(() => window.micInput.readyState === 'ended')
   await preview.close()
   await click(host, 'Войти в аккаунт')
   await click(host, 'Регистрация')
@@ -166,14 +173,17 @@ test('opt-in screen and music, then eight clients in one channel', { timeout: 13
   await draft.fill('Черновик')
   await click(guest, 'GIF')
   const search = guest.getByLabel('Поиск GIF')
-  await search.fill('кот')
+  await search.fill('batman')
+  assert.equal(await guest.locator('.giphyLink').getAttribute('href'), 'https://giphy.com/search/batman')
+  assert.equal(await guest.locator('.gifList img').count(), 0)
+  await search.fill('https://giphy.com/gifs/HBOMax-batman-dc-comics-hbo-max-Sx2jWspiy33gYxNNuo')
   await guest.waitForFunction(() => document.querySelector('.gifList img')?.naturalWidth > 0)
   if (process.env.SHOTS) await guest.screenshot({ animations: 'disabled', path: '/tmp/zparty-gif.png' })
-  await click(guest, 'Кот')
+  await click(guest, 'GIF с GIPHY')
   await third.waitForFunction(() => document.querySelector('article .chatGif')?.naturalWidth > 0)
   assert.equal(
     await third.locator('.chatGif').getAttribute('src'),
-    'https://media.giphy.com/media/mlvseq9yvZhba/200.gif',
+    'https://media.giphy.com/media/Sx2jWspiy33gYxNNuo/200.gif',
   )
   assert.equal(await draft.inputValue(), 'Черновик')
   await draft.fill('')
@@ -237,6 +247,10 @@ test('opt-in screen and music, then eight clients in one channel', { timeout: 13
   await guest.waitForFunction(() => document.querySelector('.stage video')?.videoWidth > 0)
   await sending(host, 3, 1)
   await sending(host, 4, 1)
+  await guest.waitForFunction(() => {
+    const el = document.querySelector('.stage video')
+    return el?.srcObject?.getAudioTracks().length === 1 && !el.muted && !el.paused
+  })
   assert.equal(await third.locator('.stage').count(), 0)
   await guest.locator('.people.grid .stage').waitFor()
   await guest.evaluate(() => {
@@ -247,6 +261,7 @@ test('opt-in screen and music, then eight clients in one channel', { timeout: 13
   await guest.locator('.stage').hover()
   await guest.getByTitle('На весь экран').click()
   await click(guest, 'Заглушить трансляцию')
+  await guest.waitForFunction(() => document.querySelector('.stage video').muted)
   assert.equal(await guest.getByLabel('Громкость трансляции').inputValue(), '0')
   await click(guest, 'Вернуть звук трансляции')
   assert.equal(await guest.getByLabel('Громкость трансляции').inputValue(), '1')
@@ -271,7 +286,7 @@ test('opt-in screen and music, then eight clients in one channel', { timeout: 13
       return [p.encodings[0].maxBitrate, p.encodings[0].maxFramerate, p.degradationPreference]
     })
   }
-  assert.deepEqual(await encoding(), [15_000_000, 60, 'maintain-framerate'])
+  assert.deepEqual(await encoding(), [24_000_000, 60, 'maintain-framerate'])
   await guest.locator('.quality').filter({ hasText: 'FPS' }).waitFor()
   await click(host, 'Остановить')
   await guest.locator('.stage').waitFor({ state: 'hidden' })
@@ -287,7 +302,7 @@ test('opt-in screen and music, then eight clients in one channel', { timeout: 13
   await sending(host, 3, 0)
   await click(guest, 'Смотреть')
   await guest.waitForFunction(() => document.querySelector('.stage video')?.videoWidth > 0)
-  assert.deepEqual(await encoding(), [15_000_000, 60, 'maintain-framerate'])
+  assert.deepEqual(await encoding(), [24_000_000, 60, 'maintain-framerate'])
   const requests = await host.evaluate(() => window.captureRequests)
   assert.equal(requests[0].video.displaySurface, 'monitor')
   assert.equal(requests[0].monitorTypeSurfaces, 'include')
@@ -362,14 +377,27 @@ test('opt-in screen and music, then eight clients in one channel', { timeout: 13
         pc.getTransceivers().length === 5 && pc.getTransceivers().every((t) => !t.receiver.track.muted),
     ),
   )
-  const voice = await host.evaluate(() =>
-    window.pcs
-      .find((pc) => pc.getTransceivers().length === 5)
-      .getTransceivers()[0]
-      .sender.track.getSettings(),
+  const voice = await host.evaluate(() => {
+    const tracks = window.pcs.find((pc) => pc.getTransceivers().length === 5).getTransceivers()
+    window.beforeStudio = tracks.map((t) => t.sender.track)
+    return { ...window.micInput.getSettings(), processed: window.beforeStudio[0] !== window.micInput }
+  })
+  assert.equal(voice.echoCancellation, true)
+  assert.equal(voice.autoGainControl, true)
+  assert.equal(voice.noiseSuppression, false)
+  assert.ok(voice.processed)
+  await click(host, 'Студийный голос')
+  await host.waitForFunction(() => window.micInput.getSettings().autoGainControl === false)
+  assert.ok(
+    await host.evaluate(() =>
+      window.pcs
+        .find((pc) => pc.getTransceivers().length === 5)
+        .getTransceivers()
+        .every((t, i) => t.sender.track === window.beforeStudio[i]),
+    ),
   )
-  for (const key of ['echoCancellation', 'autoGainControl', 'noiseSuppression'])
-    assert.equal(voice[key], true)
+  await click(host, 'Студийный голос')
+  await host.waitForFunction(() => window.micInput.getSettings().autoGainControl === true)
   if (process.env.SHOTS) await guest.screenshot({ path: '/tmp/zparty-five.png' })
   await click(guest, 'Не слушать')
   await sending(host, 1, 1)

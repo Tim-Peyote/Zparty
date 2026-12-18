@@ -21,7 +21,7 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self'; connect-src 'self' ipc: http://ipc.localhost https://api.giphy.com https://0.peerjs.com wss://0.peerjs.com; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://media.giphy.com; media-src 'self' blob:; object-src 'none'; base-uri 'none'"
+      "csp": "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self' ipc: http://ipc.localhost https://api.giphy.com https://0.peerjs.com wss://0.peerjs.com; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://media.giphy.com; media-src 'self' blob:; object-src 'none'; base-uri 'none'"
     }
   },
   "bundle": {
