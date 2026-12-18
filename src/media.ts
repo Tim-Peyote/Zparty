@@ -1,4 +1,4 @@
-import type { Mode, Slot, Tracks } from './rtc'
+import type { Slot, Tracks } from './rtc'
 
 export type Preferences = {
   name: string
@@ -18,7 +18,7 @@ export const defaults: Preferences = {
   noise: true,
   resolution: 1080,
   fps: 30,
-  system: false,
+  system: true,
 }
 
 export function audioSettings(device: string, music: boolean, noise: boolean): MediaTrackConstraints {
@@ -56,7 +56,7 @@ export class Capture {
     Object.values(this.tracks).forEach((t) => t?.stop())
     this.tracks = {}
   }
-  async start(slot: Exclude<Slot, 'system'>, p: Preferences, mode: Mode) {
+  async start(slot: Exclude<Slot, 'system'>, p: Preferences) {
     if (this.pending.has(slot)) return
     const generation = this.generation
     this.pending.add(slot)
@@ -107,7 +107,7 @@ export class Capture {
           this.notice('Выбранный вход передаёт моно')
       }
       if (slot === 'screen') {
-        track.contentHint = mode === 'game' || p.fps === 60 ? 'motion' : 'detail'
+        track.contentHint = p.fps === 60 ? 'motion' : 'detail'
         this.tracks.system?.stop()
         this.tracks.system = stream.getAudioTracks()[0]
         if (p.system && !this.tracks.system)

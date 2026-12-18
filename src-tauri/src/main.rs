@@ -7,19 +7,9 @@ use std::sync::Mutex;
 use tauri::{Manager, State};
 
 const ALPHABET: &[u8; 32] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
-#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Debug)]
-#[serde(rename_all = "lowercase")]
-enum Mode {
-    Voice,
-    Game,
-    Cinema,
-    Jam,
-}
-
 #[derive(Serialize, Deserialize, Clone)]
 struct Channel {
     title: String,
-    mode: Mode,
     id: String,
 }
 
@@ -83,7 +73,6 @@ fn edit_channel(
     state: State<Channels>,
     id: Option<String>,
     title: Option<String>,
-    mode: Mode,
 ) -> Result<Vec<Channel>, String> {
     let mut list = state.0.lock().unwrap();
     let mut next = list.clone();
@@ -102,7 +91,6 @@ fn edit_channel(
         }
         next.push(Channel {
             title,
-            mode,
             id: random_code()?,
         });
     }

@@ -54,17 +54,42 @@ test('three clients, opt-in screen and music in a regular channel', { timeout: 1
   const click = (p, name) => button(p, name).click()
   const host = await client()
   if (process.env.SHOTS) await host.screenshot({ path: '/tmp/zparty-home.png' })
+  await click(host, 'Войти в аккаунт')
+  await click(host, 'Регистрация')
+  await host.getByLabel('Отображаемое имя').fill('Артём')
+  await host.getByLabel('Логин').fill('soundtest')
+  await host.getByLabel('Пароль', { exact: true }).fill('test-access-12345')
+  await click(host, 'Зарегистрироваться')
+  await host.locator('.me').filter({ hasText: 'Артём' }).waitFor()
+  await click(host, 'Профиль')
+  await click(host, 'Выйти')
+  await click(host, 'Войти в аккаунт')
+  await host.getByLabel('Логин').fill('soundtest')
+  await host.getByLabel('Пароль', { exact: true }).fill('test-failure')
+  await click(host, 'Войти')
+  await host.getByText('Неверный логин', { exact: false }).waitFor()
+  await host.getByLabel('Пароль', { exact: true }).fill('test-access-12345')
+  await click(host, 'Войти')
+  await host.locator('.me').filter({ hasText: 'Артём' }).waitFor()
   await click(host, 'Создать канал')
   await host.getByLabel('Название канала').fill('Вечерний джем')
-  await host.getByLabel('Ваше имя').fill('Артём')
+  await host.getByLabel('Пароль комнаты').fill('studio-21')
   await click(host, 'Создать')
   await click(host, 'Пригласить')
   const code = await host.getByTitle('Скопировать код').innerText()
   await click(host, 'Закрыть')
+  const stranger = await client()
+  await button(stranger, 'Войти по коду').first().click()
+  await stranger.getByLabel('Код приглашения').fill(code)
+  await stranger.getByLabel('Пароль комнаты').fill('wrong')
+  await click(stranger, 'Войти')
+  await stranger.getByText('Неверный пароль комнаты').waitFor()
+  await stranger.close()
   async function join(name) {
     const p = await client()
     await button(p, 'Войти по коду').first().click()
     await p.getByLabel('Код приглашения').fill(code)
+    await p.getByLabel('Пароль комнаты').fill('studio-21')
     await p.getByLabel('Ваше имя').fill(name)
     await click(p, 'Войти')
     await p.locator('.roomName').filter({ hasText: 'Вечерний джем' }).waitFor()
@@ -73,6 +98,11 @@ test('three clients, opt-in screen and music in a regular channel', { timeout: 1
   const guest = await join('Маша')
   const third = await join('Саша')
   await host.getByText('3 / 6').waitFor()
+  await guest.locator('.memberList [title^="@soundtest"]').waitFor()
+  await click(host, 'Профиль')
+  await host.getByLabel('Отображаемое имя').fill('Арт')
+  await click(host, 'Сохранить')
+  await guest.locator('.memberList').getByText('Арт', { exact: true }).waitFor()
   await guest.getByPlaceholder('Сообщение').fill('Проверка связи')
   await click(guest, 'Отправить')
   await third.getByText('Проверка связи').waitFor()
@@ -97,7 +127,7 @@ test('three clients, opt-in screen and music in a regular channel', { timeout: 1
     () => document.querySelector('.person video:not([hidden])')?.videoWidth > 0,
   )
   await click(host, 'Экран')
-  await host.getByLabel('Передавать весь системный звук').check()
+  await host.getByLabel('Передавать звук').check()
   await click(host, 'Начать показ')
   await button(guest, 'Смотреть').waitFor()
   await sending(host, 3, 0)
@@ -112,6 +142,34 @@ test('three clients, opt-in screen and music in a regular channel', { timeout: 1
     await p.locator('dialog select').selectOption({ index: 1 })
     await click(p, 'Начать эфир')
   }
+  // Two independent tones catch silent downmixes after Opus negotiation.
+  await guest.evaluate(() => {
+    const capture = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices)
+    navigator.mediaDevices.getUserMedia = async (constraints) => {
+      if (!constraints.audio?.deviceId) return capture(constraints)
+      if (
+        constraints.audio.noiseSuppression ||
+        constraints.audio.echoCancellation ||
+        constraints.audio.autoGainControl
+      )
+        throw Error('Music processing enabled')
+      const audio = new AudioContext({ sampleRate: 48000 })
+      await audio.resume()
+      const stereo = audio.createChannelMerger(2)
+      const sink = audio.createMediaStreamDestination()
+      const gain = audio.createGain()
+      gain.gain.value = 0.1
+      stereo.connect(gain).connect(sink)
+      for (const [index, hz] of [440, 880].entries()) {
+        const source = audio.createOscillator()
+        source.frequency.value = hz
+        source.connect(stereo, 0, index)
+        source.start()
+      }
+      window.testTone = audio
+      return sink.stream
+    }
+  })
   await music(guest)
   await button(third, 'Слушать').waitFor()
   await sending(guest, 1, 0)
@@ -120,6 +178,32 @@ test('three clients, opt-in screen and music in a regular channel', { timeout: 1
   await third.waitForFunction(
     () =>
       [...document.querySelectorAll('video[hidden]')].filter((el) => el.currentTime > 0).length === 2,
+  )
+  await third.evaluate(async () => {
+    const receiver = window.pcs
+      .map((pc) => pc.getTransceivers()[1]?.receiver)
+      .find((r) => r && !r.track.muted)
+    const audio = new AudioContext({ sampleRate: 48000 })
+    await audio.resume()
+    const source = audio.createMediaStreamSource(new MediaStream([receiver.track]))
+    const split = audio.createChannelSplitter(2)
+    source.connect(split)
+    window.spectra = [0, 1].map((index) => {
+      const analyser = audio.createAnalyser()
+      analyser.fftSize = 4096
+      analyser.smoothingTimeConstant = 0
+      split.connect(analyser, index)
+      return analyser
+    })
+  })
+  await third.waitForFunction(() =>
+    window.spectra.every((analyser, index) => {
+      const data = new Float32Array(analyser.frequencyBinCount)
+      analyser.getFloatFrequencyData(data)
+      const peak = Math.max(...data)
+      const frequency = (data.indexOf(peak) * 48000) / analyser.fftSize
+      return peak > -65 && Math.abs(frequency - [440, 880][index]) < 20
+    }),
   )
   await music(third)
   await click(guest, 'Слушать')

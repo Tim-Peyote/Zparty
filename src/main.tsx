@@ -2,11 +2,8 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
   AudioLines,
-  Check,
-  Clapperboard,
   Copy,
   DoorOpen,
-  Gamepad2,
   Headphones,
   HeadphoneOff,
   LockKeyhole,
@@ -21,7 +18,6 @@ import {
   Music2,
   PhoneOff,
   Plus,
-  Radio,
   Send,
   SettingsIcon,
   Signal,
@@ -38,17 +34,15 @@ import './style.css'
 import { Broadcasts, feedKey, liveFeeds, MusicPicker, type Feed } from './Broadcasts'
 import { channels, editChannel, type Channel } from './native'
 import { Logo } from './art'
-import { Session, modes, type Mode, type Member, type Room, type Tracks, type Message } from './rtc'
+import { Account, Avatar } from './Account'
+import { profile, type Identity } from './identity'
+import { Session, type Member, type Room, type Tracks, type Message } from './rtc'
 import { Capture, defaults, type Preferences, audioSettings } from './media'
 
-const types = {
-  voice: { title: 'Общение', text: 'Голос и видео', Icon: Headphones },
-  game: { title: 'Игры', text: 'Голосовой чат и трансляция до 60 FPS', Icon: Gamepad2 },
-  cinema: { title: 'Кинозал', text: 'Совместный просмотр со звуком', Icon: Clapperboard },
-  jam: { title: 'Репетиция', text: 'Живой звук из DAW и инструментов', Icon: AudioLines },
-}
-const presets: Channel[] = modes.map((mode) => ({ mode, id: mode, title: types[mode].title }))
-type Modal = 'create' | 'join' | 'settings' | 'share' | 'music' | 'leave' | 'invite' | 'remove' | null
+const presets: Channel[] = [{ id: 'default', title: 'Общая' }]
+const webUrl = 'https://tim-peyote.github.io/Zparty/'
+type Modal =
+  'account' | 'create' | 'join' | 'settings' | 'share' | 'music' | 'leave' | 'invite' | 'remove' | null
 const read = <T,>(key: string, fallback: T): T => {
   try {
     return JSON.parse(localStorage.getItem(key) ?? 'null') ?? fallback
@@ -58,10 +52,6 @@ const read = <T,>(key: string, fallback: T): T => {
 }
 const pretty = (code: string) => code.match(/.{1,4}/g)?.join('-') ?? ''
 const clean = (code: string) => code.toUpperCase().replace(/[-\s]/g, '')
-function Avatar({ name }: { name: string }) {
-  return <span className="avatar">{name.trim().slice(0, 1).toUpperCase() || 'Г'}</span>
-}
-
 function Dialog({ title, close, children }: { title: string; close: () => void; children: ReactNode }) {
   const dialog = useRef<HTMLDialogElement>(null)
   useEffect(() => {
@@ -211,10 +201,6 @@ function Settings({ prefs, save }: { prefs: Preferences; save: (p: Preferences) 
         save({ ...p, name: p.name.trim() || 'Гость' })
       }}
     >
-      <label>
-        Ваше имя
-        <input value={p.name} onChange={(e) => set({ ...p, name: e.target.value })} maxLength={24} />
-      </label>
       {selector('mic', 'Микрофон')}
       <label className="check">
         <input
@@ -262,7 +248,7 @@ function App() {
   const [remove, setRemove] = useState<Channel>()
   const [next, setNext] = useState<Channel>()
   const [unread, setUnread] = useState(false)
-  const chatOpen = useRef(true)
+  const chatOpen = useRef(window.innerWidth > 900)
   useEffect(() => {
     void channels()
       .then(setCustom)
@@ -271,13 +257,23 @@ function App() {
   const [modal, setModal] = useState<Modal>(null)
   const [name, setName] = useState(prefs.name)
   const [title, setTitle] = useState('')
-  const [mode, setMode] = useState<Mode>('voice')
+  const [identity, setIdentity] = useState<Identity>()
+  const [password, setPassword] = useState('')
+  const [pendingPassword, setPendingPassword] = useState('')
+  useEffect(() => {
+    const invite = clean(location.hash.slice(1))
+    if (/^[A-HJ-NP-Z2-9]{16}$/.test(invite)) {
+      setCode(invite)
+      setModal('join')
+      history.replaceState(null, '', location.pathname + location.search)
+    }
+  }, [])
   const [code, setCode] = useState('')
   const [busy, setBusy] = useState(false)
   const [room, setRoom] = useState<Room>()
   const [self, setSelf] = useState('')
   const [members, setMembers] = useState<Member[]>([])
-  const [chat, setChat] = useState(true)
+  const [chat, setChat] = useState(window.innerWidth > 900)
   const [messages, setMessages] = useState<Message[]>([])
   const [draft, setDraft] = useState('')
   const [local, setLocal] = useState<Tracks>({})
@@ -318,13 +314,11 @@ function App() {
 
   function save(p: Preferences) {
     setPrefs(p)
-    localStorage.setItem('preferences', JSON.stringify(p))
+    localStorage.setItem('preferences', JSON.stringify({ ...p, name: 'Гость' }))
     setModal(null)
     if (room) {
-      if (local.mic && (p.mic !== prefs.mic || p.noise !== prefs.noise))
-        void capture.start('mic', p, room.mode)
+      if (local.mic && (p.mic !== prefs.mic || p.noise !== prefs.noise)) void capture.start('mic', p)
       if (local.music && p.music !== prefs.music) capture.stop('music')
-      if (p.name !== prefs.name) info('Новое имя появится при следующем входе')
     }
   }
   function leave() {
@@ -344,75 +338,85 @@ function App() {
     setWatching([])
     setAudience({ screen: 0, music: 0 })
     setDeaf(false)
-    setChat(true)
-    chatOpen.current = true
+    setChat(window.innerWidth > 900)
+    chatOpen.current = window.innerWidth > 900
     setUnread(false)
     setNext(undefined)
   }
-  function enter(r: Room, host: boolean, username: string, channel?: Channel) {
+  function enter(r: Room, host: boolean, username: string, channel?: Channel, pass = '') {
     if (session.current) return
-    const nick = username.trim() || 'Гость'
+    const nick = identity?.name || username.trim() || 'Гость'
+    setPassword('')
+    setPendingPassword('')
     setNotice('')
     setModal(null)
     setBusy(true)
-    const s = new Session(r, host, nick, {
-      ready: (data, id) => {
-        setRoom(data)
-        setSelf(id)
-        setBusy(false)
-        save({ ...prefs, name: nick })
-        setShare({ ...prefs, fps: data.mode === 'game' ? 60 : 30, system: data.mode === 'cinema' })
-        setSelected(channel ?? { id: 'remote', mode: data.mode, title: data.title })
+    const s = new Session(
+      r,
+      host,
+      nick,
+      {
+        ready: (data, id) => {
+          setRoom(data)
+          setSelf(id)
+          setBusy(false)
+          save({ ...prefs, name: nick })
+          setShare({ ...prefs })
+          setSelected(channel ?? { id: 'remote', title: data.title })
+        },
+        info,
+        error: (err) => {
+          leave()
+          info(err)
+        },
+        audience: setAudience,
+        roster: (list) => {
+          setMembers(list)
+          const valid = new Set(liveFeeds(list).map(feedKey))
+          setWatching((prev) => prev.filter((key) => valid.has(key)))
+          setRemote((prev) =>
+            Object.fromEntries(Object.entries(prev).filter(([id]) => list.some((m) => m.id === id))),
+          )
+        },
+        message: (m) => {
+          setMessages((prev) => [...prev.slice(-299), m])
+          if (!chatOpen.current) setUnread(true)
+        },
+        track: (id, key, t) => setRemote((prev) => ({ ...prev, [id]: { ...prev[id], [key]: t } })),
+        latency: (id, rtt) => setLatency((prev) => (prev[id] === rtt ? prev : { ...prev, [id]: rtt })),
       },
-      info,
-      error: (err) => {
-        leave()
-        info(err)
-      },
-      audience: setAudience,
-      roster: (list) => {
-        setMembers(list)
-        const valid = new Set(liveFeeds(list).map(feedKey))
-        setWatching((prev) => prev.filter((key) => valid.has(key)))
-        setRemote((prev) =>
-          Object.fromEntries(Object.entries(prev).filter(([id]) => list.some((m) => m.id === id))),
-        )
-      },
-      message: (m) => {
-        setMessages((prev) => [...prev.slice(-299), m])
-        if (!chatOpen.current) setUnread(true)
-      },
-      track: (id, key, t) => setRemote((prev) => ({ ...prev, [id]: { ...prev[id], [key]: t } })),
-      latency: (id, rtt) => setLatency((prev) => (prev[id] === rtt ? prev : { ...prev, [id]: rtt })),
-    })
+      identity,
+      pass,
+    )
     session.current = s
     void s.open().catch(() => {
       leave()
       info('Ошибка подключения')
     })
   }
-  function create(m: Mode) {
-    setMode(m)
+  function create() {
+    setPassword('')
     setTitle('')
     setName(prefs.name)
     setModal('create')
   }
-  function connect(channel: Channel, nick = prefs.name) {
+  function connect(channel: Channel, nick = prefs.name, pass = '') {
     if (room && selected.id === channel.id) return
     if (room && owner && members.length > 1) {
+      setPendingPassword(pass)
       setNext(channel)
       setModal('leave')
       return
     }
     if (room) leave()
-    enter({ mode: channel.mode, title: channel.title, code: '' }, true, nick, channel)
+    enter({ title: channel.title, code: '' }, true, nick, channel, pass)
   }
   async function addChannel() {
     try {
-      const updated = await editChannel(mode, title.trim())
+      const updated = await editChannel(title.trim())
       setCustom(updated)
       setModal(null)
-      connect(updated[updated.length - 1], name)
+      connect(updated[updated.length - 1], name, password)
     } catch (error) {
       info(String(error))
     }
@@ -424,7 +428,7 @@ function App() {
   function toggle(slot: 'camera' | 'mic' | 'music') {
     if (local[slot]) capture.stop(slot)
     else if (slot === 'music') setModal('music')
-    else if (room) void capture.start(slot, prefs, room.mode)
+    else if (room) void capture.start(slot, prefs)
   }
   const owner = members[0]?.id === self
   const get = (m: Member): Tracks => (m.id === self ? local : (remote[m.id] ?? {}))
@@ -460,7 +464,7 @@ function App() {
     setWatching(next.map(feedKey))
   }
   const activeChannel = room ? selected : selected.id === 'remote' ? presets[0] : selected
-  const Current = types[activeChannel.mode].Icon
+  const Current = Volume2
   const toggleChat = () => {
     chatOpen.current = !chat
     setChat(!chat)
@@ -477,6 +481,7 @@ function App() {
       return
     }
     setName(prefs.name)
+    setPassword('')
     setCode('')
     setModal('join')
   }
@@ -496,7 +501,7 @@ function App() {
                 className="icon"
                 title="Создать канал"
                 aria-label="Создать канал"
-                onClick={() => create('voice')}
+                onClick={() => create()}
               >
                 <Plus />
               </button>
@@ -506,7 +511,7 @@ function App() {
               ...custom,
               ...(room && !owner && selected.id === 'remote' ? [selected] : []),
             ].map((c) => {
-              const Icon = types[c.mode].Icon
+              const Icon = Volume2
               const current = c.id === activeChannel.id
               return (
                 <div key={c.id}>
@@ -542,8 +547,8 @@ function App() {
                     <div className="memberList">
                       {members.map((m) => (
                         <div key={m.id}>
-                          <Avatar name={m.name} />
-                          <span>{m.name}</span>
+                          <Avatar person={m} />
+                          <span title={m.tag ? '@' + m.login + ' · ' + m.tag : 'Гость'}>{m.name}</span>
                           {m.active.includes('screen') && <Monitor />}
                           {m.active.includes('music') && <AudioLines />}
                           {!m.active.includes('mic') && <MicOff />}
@@ -575,8 +580,13 @@ function App() {
             </div>
           )}
           <div className="profileBar">
-            <button className="me" title={nick} onClick={() => setModal('settings')}>
-              <Avatar name={nick} />
+            <button
+              className="me"
+              aria-label="Профиль"
+              title={identity ? '@' + identity.login + ' · ' + identity.tag : 'Вход и регистрация'}
+              onClick={() => setModal('account')}
+            >
+              <Avatar person={identity ?? profile({ name: nick })} />
               <span>{nick}</span>
             </button>
             <button
@@ -612,8 +622,14 @@ function App() {
             <div className="roomName">
               <Current />
               <b>{activeChannel.title}</b>
-              <LockKeyhole />
+              {room?.protected && <LockKeyhole />}
             </div>
+            {!room && !identity && (
+              <button className="invite" onClick={() => setModal('account')}>
+                <UserPlus />
+                Войти в аккаунт
+              </button>
+            )}
             {room && (
               <>
                 <span className="count">
@@ -691,7 +707,7 @@ function App() {
                         {m.active.includes('camera') && t.camera ? (
                           <Player track={t.camera} video />
                         ) : (
-                          <Avatar name={m.name} />
+                          <Avatar person={m} />
                         )}
                         {!mine && m.active.includes('mic') && t.mic && (
                           <Player track={t.mic} volume={deaf ? 0 : level} output={prefs.output} />
@@ -785,7 +801,7 @@ function App() {
                     )}
                     {messages.map((m, i) => (
                       <article key={i}>
-                        <Avatar name={m.name} />
+                        <Avatar person={m} />
                         <div>
                           <b>{m.name}</b>
                           <time>
@@ -834,6 +850,7 @@ function App() {
           <Dialog
             title={
               {
+                account: identity ? 'Мой профиль' : 'Аккаунт ZParty',
                 create: 'Создать канал',
                 invite: 'Пригласить в канал',
                 remove: 'Удалить канал?',
@@ -846,7 +863,17 @@ function App() {
             }
             close={() => setModal(null)}
           >
-            {modal === 'invite' && room ? (
+            {modal === 'account' ? (
+              <Account
+                identity={identity}
+                guest={profile({ name: nick })}
+                apply={(p, user) => {
+                  setIdentity(user)
+                  save({ ...prefs, name: p.name })
+                  void session.current?.changeIdentity(p.name, user)
+                }}
+              />
+            ) : modal === 'invite' && room ? (
               <div className="inviteBody">
                 <small>
                   Передайте код тем, кого хотите видеть в канале. Он действует до конца звонка.
@@ -865,6 +892,20 @@ function App() {
                   {pretty(room.code)}
                   <Copy />
                 </button>
+                <button
+                  className="primary"
+                  onClick={async () => {
+                    try {
+                      await navigator.clipboard.writeText(webUrl + '#' + pretty(room.code))
+                      info('Код скопирован')
+                    } catch {
+                      info('Буфер обмена недоступен')
+                    }
+                  }}
+                >
+                  Скопировать ссылку
+                </button>
+                {room.protected && <small>Пароль сообщите отдельно.</small>}
               </div>
             ) : modal === 'remove' && remove ? (
               <>
@@ -873,7 +914,7 @@ function App() {
                   className="danger"
                   onClick={async () => {
                     try {
-                      setCustom(await editChannel(remove.mode, undefined, remove.id))
+                      setCustom(await editChannel(undefined, remove.id))
                       if (selected.id === remove.id) setSelected(presets[0])
                       setModal(null)
                     } catch (e) {
@@ -892,7 +933,7 @@ function App() {
                 start={(id) => {
                   const next = { ...prefs, music: id }
                   save(next)
-                  void capture.start('music', next, room!.mode)
+                  void capture.start('music', next)
                 }}
               />
             ) : modal === 'leave' ? (
@@ -903,7 +944,7 @@ function App() {
                   onClick={() => {
                     leave()
                     if (next)
-                      enter({ mode: next.mode, title: next.title, code: '' }, true, prefs.name, next)
+                      enter({ title: next.title, code: '' }, true, prefs.name, next, pendingPassword)
                   }}
                 >
                   Закрыть для всех
@@ -914,7 +955,7 @@ function App() {
                 onSubmit={(e) => {
                   e.preventDefault()
                   setModal(null)
-                  void capture.start('screen', share, room!.mode)
+                  void capture.start('screen', share)
                 }}
               >
                 <div className="row">
@@ -951,12 +992,12 @@ function App() {
                     checked={share.system}
                     onChange={(e) => setShare({ ...share, system: e.target.checked })}
                   />
-                  Передавать весь системный звук
+                  Передавать звук
                 </label>
                 {share.system && (
                   <small>
-                    В эфир могут попасть другие приложения, звонок и уведомления. Доступность зависит от
-                    ОС.
+                    Выберите звук в системном окне. При захвате всего экрана могут быть слышны
+                    уведомления и звонок.
                   </small>
                 )}
                 <button className="primary">Начать показ</button>
@@ -968,36 +1009,19 @@ function App() {
                   if (modal === 'create') void addChannel()
                   else {
                     if (room) leave()
-                    enter({ mode, title: '', code: clean(code) }, false, name)
+                    enter({ title: '', code: clean(code) }, false, name, undefined, password)
                   }
                 }}
               >
                 {modal === 'create' ? (
                   <>
-                    <div className="choices">
-                      {modes.map((m) => {
-                        const { Icon, title } = types[m]
-                        return (
-                          <button
-                            key={m}
-                            type="button"
-                            className={mode === m ? 'selected' : ''}
-                            onClick={() => setMode(m)}
-                          >
-                            <Icon />
-                            {title}
-                            {mode === m && <Check />}
-                          </button>
-                        )
-                      })}
-                    </div>
                     <label>
                       Название канала
                       <input
                         maxLength={48}
                         value={title}
                         onChange={(e) => setTitle(e.target.value)}
-                        placeholder={types[mode].title}
+                        placeholder="Новая комната"
                       />
                     </label>
                   </>
@@ -1007,22 +1031,35 @@ function App() {
                     <input
                       autoFocus
                       autoComplete="off"
-                      maxLength={30}
+                      maxLength={160}
                       value={code}
-                      onChange={(e) => setCode(e.target.value)}
+                      onChange={(e) => setCode(e.target.value.split('#').pop()!)}
                       placeholder="XXXX-XXXX-XXXX-XXXX"
                     />
                   </label>
                 )}
                 <label>
-                  Ваше имя
+                  Пароль комнаты
                   <input
-                    maxLength={24}
-                    value={name}
-                    onChange={(e) => setName(e.target.value)}
-                    placeholder="Гость"
+                    type="password"
+                    autoComplete="off"
+                    maxLength={128}
+                    placeholder="Необязательно"
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
                   />
                 </label>
+                {!identity && (
+                  <label>
+                    Ваше имя
+                    <input
+                      maxLength={24}
+                      value={name}
+                      onChange={(e) => setName(e.target.value)}
+                      placeholder="Гость"
+                    />
+                  </label>
+                )}
                 <small>Микрофон и камера при входе выключены.</small>
                 <button
                   className="primary"

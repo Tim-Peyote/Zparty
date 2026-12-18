@@ -1,25 +1,34 @@
+import {
+  roomSecret,
+  profile,
+  signProfile,
+  verifyProfile,
+  type User,
+  type Badge,
+  type Identity,
+} from './identity'
 import { digest, admission } from './native'
 import Peer, { util, type DataConnection, type PeerOptions } from 'peerjs'
 
-export const modes = ['voice', 'game', 'cinema', 'jam'] as const
-export type Mode = (typeof modes)[number]
 export const slots = ['mic', 'music', 'camera', 'screen', 'system'] as const
 export type Slot = (typeof slots)[number]
 export type Tracks = Partial<Record<Slot, MediaStreamTrack>>
 export type Broadcast = 'screen' | 'music'
 type Streams = Partial<Record<Broadcast, string>>
-export type Member = { id: string; name: string; active: Slot[]; streams: Streams }
-export type Room = { code: string; mode: Mode; title: string }
-export type Message = { name: string; body: string; time: number }
+export type Member = User & { id: string; active: Slot[]; streams: Streams }
+export type Room = { code: string; title: string; protected?: boolean }
+export type Message = User & { body: string; time: number }
 type Signal = { desc?: RTCSessionDescriptionInit; ice?: RTCIceCandidateInit }
 type Packet =
-  | { type: 'hello'; proof: string; name: string }
-  | { type: 'welcome'; proof: string; title: string; mode: Mode }
+  | { type: 'hello'; proof: string; badge: Badge }
+  | { type: 'welcome'; proof: string; title: string; badge: Badge }
   | { type: 'roster'; members: Member[] }
-  | { type: 'chat'; body: string; name?: string }
+  | { type: 'chat'; body: string; author?: string }
   | { type: 'active'; active: Slot[]; streams: Streams }
   | { type: 'subscribe'; to: string; from?: string; slot: Broadcast; token: string; enabled: boolean }
   | { type: 'rtc'; to: string; from?: string; signal: Signal }
+  | { type: 'denied' }
+  | { type: 'profile'; badge: Badge }
   | { type: 'full' }
 type Events = {
   ready: (room: Room, id: string) => void
@@ -62,7 +71,7 @@ class Link {
     this.pc.ontrack = (e) => {
       const slot = slots[this.pc.getTransceivers().indexOf(e.transceiver)]
       if (!slot) return
-      if ((slot === 'music' || this.room.room.mode === 'jam') && 'jitterBufferTarget' in e.receiver) {
+      if ((slot === 'music' || slot === 'mic') && 'jitterBufferTarget' in e.receiver) {
         try {
           e.receiver.jitterBufferTarget = 0
         } catch {
@@ -98,19 +107,18 @@ class Link {
   }
   private async describe(desc: RTCSessionDescriptionInit) {
     // Advertise stereo reception and a short packet interval for music.
-    const jam = this.room.room.mode === 'jam'
     let index = -1
     desc.sdp = desc.sdp
       ?.split(/(?=^m=)/m)
       .map((section) => {
         if (!section.startsWith('m=')) return section
         const slot = slots[++index]
-        if (slot !== 'music' && slot !== 'system' && !(jam && slot === 'mic')) return section
+        if (slot !== 'music' && slot !== 'system') return section
         const opus = section.match(/a=rtpmap:(\d+) opus\/48000/i)?.[1]
         if (!opus) return section
         const fmtp = new RegExp('a=fmtp:' + opus + ' ([^\\r\\n]+)')
         section = section.replace(fmtp, '$&;stereo=1;sprop-stereo=1;maxaveragebitrate=256000')
-        if ((slot === 'music' || jam) && !section.includes('a=ptime:')) section += 'a=ptime:10\r\n'
+        if (slot === 'music' && !section.includes('a=ptime:')) section += 'a=ptime:10\r\n'
         return section
       })
       .join('')
@@ -171,16 +179,37 @@ export class Session {
   private timeout?: number
   private interval?: number
   tracks: Tracks = {}
+  private secret = ''
+  private person(): User {
+    return {
+      ...profile({ ...this.user, name: this.name }),
+      login: this.user?.login ?? '',
+      tag: this.user?.tag ?? '',
+    }
+  }
+  private badge() {
+    return signProfile(this.user, this.person(), this.hostId + this.id)
+  }
+  async changeIdentity(name: string, user?: Identity) {
+    this.name = name
+    this.user = user
+    this.send({ type: 'profile', badge: await this.badge() })
+  }
   constructor(
     public room: Room,
     private host: boolean,
     private name: string,
     public events: Events,
+    private user?: Identity,
+    private password = '',
   ) {}
   async open() {
     const ticket = await admission(this.host ? undefined : this.room.code)
     this.hostId = ticket.host
     this.room.code = ticket.code
+    this.room.protected = !!this.password
+    this.secret = await roomSecret(ticket.code, this.password)
+    this.password = ''
     if (this.closed) return
     this.id = this.host ? this.hostId : 'zp-' + crypto.randomUUID()
     const peer = (this.peer = new Peer(this.id, options))
@@ -213,7 +242,7 @@ export class Session {
     peer.on('open', () => {
       if (this.closed || this.joined) return
       if (this.host) {
-        this.members = [{ id: this.id, name: this.name, active: [], streams: {} }]
+        this.members = [{ id: this.id, ...this.person(), active: [], streams: {} }]
         this.ready()
         this.roster()
       } else {
@@ -221,8 +250,8 @@ export class Session {
         c.on('open', async () =>
           c.send({
             type: 'hello',
-            name: this.name,
-            proof: await digest('guest' + this.id + this.room.code),
+            badge: await this.badge(),
+            proof: await digest('guest' + this.id + this.secret),
           }),
         )
         c.on('data', (data) => this.receive(data as Packet))
@@ -252,9 +281,15 @@ export class Session {
       }
       if (authenticating || p.type !== 'hello') return
       authenticating = true
-      const expected = await digest('guest' + c.peer + this.room.code)
-      const proof = await digest('host' + c.peer + this.room.code)
-      if (!c.open || p.proof !== expected || this.guests.has(c.peer) || this.closed) {
+      const expected = await digest('guest' + c.peer + this.secret)
+      const proof = await digest('host' + c.peer + this.secret)
+      if (p.proof !== expected) {
+        if (c.open) c.send({ type: 'denied' })
+        return
+      }
+      const person = await verifyProfile(p.badge, this.hostId + c.peer)
+      const badge = await this.badge()
+      if (!c.open || !person || this.guests.has(c.peer) || this.closed) {
         c.close()
         return
       }
@@ -264,8 +299,8 @@ export class Session {
       }
       clearTimeout(timeout)
       this.guests.set(c.peer, c)
-      this.members.push({ id: c.peer, name: clip(p.name, 24) || 'Гость', active: [], streams: {} })
-      c.send({ type: 'welcome', title: this.room.title, mode: this.room.mode, proof })
+      this.members.push({ id: c.peer, ...person, active: [], streams: {} })
+      c.send({ type: 'welcome', title: this.room.title, badge, proof })
       this.roster()
     })
     const remove = () => {
@@ -300,8 +335,15 @@ export class Session {
       if (p.to === this.id) this.receive(packet)
       else this.guests.get(p.to)?.send(packet)
     }
+    if (p.type === 'profile') {
+      void verifyProfile(p.badge, this.hostId + from).then((person) => {
+        if (!person || this.closed) return
+        Object.assign(who, person)
+        this.roster()
+      })
+    }
     if (p.type === 'chat' && clip(p.body, 1500))
-      this.broadcast({ type: 'chat', name: who.name, body: clip(p.body, 1500) })
+      this.broadcast({ type: 'chat', author: from, body: clip(p.body, 1500) })
     if (p.type === 'active' && Array.isArray(p.active)) {
       who.active = slots.filter((s) => p.active.includes(s))
       who.streams = {}
@@ -316,15 +358,18 @@ export class Session {
     this.incoming = this.incoming
       .then(async () => {
         if (this.closed || !p) return
+        if (p.type === 'denied') return this.fail('Неверный пароль комнаты')
         if (p.type === 'full') {
           this.fail('В комнате уже шесть участников')
           return
         }
-        if (p.type === 'welcome' && !this.joined && modes.includes(p.mode)) {
-          if (p.proof !== (await digest('host' + this.id + this.room.code)))
+        if (p.type === 'welcome' && !this.joined) {
+          if (p.proof !== (await digest('host' + this.id + this.secret)))
             return this.fail('Неверный код')
+          if (!(await verifyProfile(p.badge, this.hostId + this.hostId)))
+            return this.fail('Не удалось проверить профиль организатора')
           if (this.closed) return
-          this.room = { ...this.room, title: clip(p.title, 48), mode: p.mode }
+          this.room = { ...this.room, title: clip(p.title, 48) }
           this.ready()
         }
         if (!this.joined) return
@@ -350,8 +395,17 @@ export class Session {
           this.events.roster([...this.members])
           this.countAudience()
         }
-        if (p.type === 'chat')
-          this.events.message({ name: clip(p.name, 24), body: clip(p.body, 1500), time: Date.now() })
+        if (p.type === 'chat') {
+          const author = this.members.find((m) => m.id === p.author)
+          if (author)
+            this.events.message({
+              ...profile(author),
+              login: author.login,
+              tag: author.tag,
+              body: clip(p.body, 1500),
+              time: Date.now(),
+            })
+        }
         if (p.type === 'subscribe' && p.from && (p.slot === 'music' || p.slot === 'screen')) {
           const link = this.links.get(p.from)
           if (link && this.tracks[p.slot]?.id === p.token) {

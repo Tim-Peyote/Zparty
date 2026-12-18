@@ -1,6 +1,5 @@
 import { invoke, isTauri } from '@tauri-apps/api/core'
-import type { Mode } from './rtc'
-export type Channel = { id: string; title: string; mode: Mode }
+export type Channel = { id: string; title: string }
 export const native = isTauri()
 
 // The browser harness runs without a desktop process.
@@ -21,12 +20,12 @@ export async function admission(invite?: string) {
 export async function channels(): Promise<Channel[]> {
   return native ? invoke('channels') : JSON.parse(localStorage.getItem('channels') ?? '[]')
 }
-export async function editChannel(mode: Mode, title?: string, id?: string): Promise<Channel[]> {
-  if (native) return invoke('edit_channel', { mode, title: title ?? null, id: id ?? null })
+export async function editChannel(title?: string, id?: string): Promise<Channel[]> {
+  if (native) return invoke('edit_channel', { title: title ?? null, id: id ?? null })
   const current = await channels()
   const next = id
     ? current.filter((c) => c.id !== id)
-    : [...current, { id: inviteCode(), mode, title: title! }]
+    : [...current, { id: inviteCode(), title: title! }]
   localStorage.setItem('channels', JSON.stringify(next))
   return next
 }
