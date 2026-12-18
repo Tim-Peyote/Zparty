@@ -1,0 +1,402 @@
+import { digest, admission } from './native'
+import Peer, { util, type DataConnection, type PeerOptions } from 'peerjs'
+
+export const modes = ['voice', 'game', 'cinema', 'jam'] as const
+export type Mode = (typeof modes)[number]
+export const slots = ['mic', 'music', 'camera', 'screen', 'system'] as const
+export type Slot = (typeof slots)[number]
+export type Tracks = Partial<Record<Slot, MediaStreamTrack>>
+export type Broadcast = 'screen' | 'music'
+type Streams = Partial<Record<Broadcast, string>>
+export type Member = { id: string; name: string; active: Slot[]; streams: Streams }
+export type Room = { code: string; mode: Mode; title: string }
+export type Message = { name: string; body: string; time: number }
+type Signal = { desc?: RTCSessionDescriptionInit; ice?: RTCIceCandidateInit }
+type Packet =
+  | { type: 'hello'; proof: string; name: string }
+  | { type: 'welcome'; proof: string; title: string; mode: Mode }
+  | { type: 'roster'; members: Member[] }
+  | { type: 'chat'; body: string; name?: string }
+  | { type: 'active'; active: Slot[]; streams: Streams }
+  | { type: 'subscribe'; to: string; from?: string; slot: Broadcast; token: string; enabled: boolean }
+  | { type: 'rtc'; to: string; from?: string; signal: Signal }
+  | { type: 'full' }
+type Events = {
+  ready: (room: Room, id: string) => void
+  error: (description: string) => void
+  info: (description: string) => void
+  roster: (list: Member[]) => void
+  message: (msg: Message) => void
+  track: (id: string, slot: Slot, track: MediaStreamTrack) => void
+  audience: (counts: Record<Broadcast, number>) => void
+  latency: (id: string, rtt: number) => void
+}
+
+const clip = (value: unknown, max: number) =>
+  typeof value === 'string' ? value.trim().slice(0, max) : ''
+const config: RTCConfiguration = import.meta.env.VITE_TEST_PEER_PORT
+  ? { iceServers: [] }
+  : util.defaultConfig
+const localPort = import.meta.env.VITE_TEST_PEER_PORT
+const options: PeerOptions = {
+  config,
+  ...(localPort ? { host: '127.0.0.1', port: Number(localPort), secure: false } : {}),
+}
+
+// The host only forwards control packets. Each pair negotiates fixed media slots
+// once, so toggling an input never tears down the other tracks.
+class Link {
+  pc = new RTCPeerConnection(config)
+  subscribed: Streams = {}
+  private transceivers: RTCRtpTransceiver[] = []
+  private pending: RTCIceCandidateInit[] = []
+  private queue = Promise.resolve()
+  constructor(
+    private room: Session,
+    public id: string,
+    private offerer: boolean,
+  ) {
+    this.pc.onicecandidate = (e) => {
+      if (e.candidate) this.signal({ ice: e.candidate.toJSON() })
+    }
+    this.pc.ontrack = (e) => {
+      const slot = slots[this.pc.getTransceivers().indexOf(e.transceiver)]
+      if (!slot) return
+      if ((slot === 'music' || this.room.room.mode === 'jam') && 'jitterBufferTarget' in e.receiver) {
+        try {
+          e.receiver.jitterBufferTarget = 0
+        } catch {
+          /* optional browser hint */
+        }
+      }
+      room.events.track(id, slot, e.track)
+    }
+    this.pc.onconnectionstatechange = () => {
+      if (this.pc.connectionState === 'failed')
+        room.events.info('Нет прямого медиасоединения. Проверьте сеть или VPN.')
+    }
+    if (offerer) {
+      this.transceivers = slots.map((s) =>
+        this.pc.addTransceiver(['camera', 'screen'].includes(s) ? 'video' : 'audio', {
+          direction: 'sendrecv',
+        }),
+      )
+      this.enqueue(async () => {
+        await this.sync()
+        await this.describe(await this.pc.createOffer())
+      })
+    }
+  }
+  private enqueue(work: () => Promise<void>) {
+    this.queue = this.queue.then(work).catch(() => {
+      if (this.pc.signalingState !== 'closed')
+        this.room.events.info('Не удалось согласовать медиапотоки')
+    })
+  }
+  private signal(signal: Signal) {
+    this.room.send({ type: 'rtc', to: this.id, signal })
+  }
+  private async describe(desc: RTCSessionDescriptionInit) {
+    // Advertise stereo reception and a short packet interval for music.
+    const jam = this.room.room.mode === 'jam'
+    let index = -1
+    desc.sdp = desc.sdp
+      ?.split(/(?=^m=)/m)
+      .map((section) => {
+        if (!section.startsWith('m=')) return section
+        const slot = slots[++index]
+        if (slot !== 'music' && slot !== 'system' && !(jam && slot === 'mic')) return section
+        const opus = section.match(/a=rtpmap:(\d+) opus\/48000/i)?.[1]
+        if (!opus) return section
+        const fmtp = new RegExp('a=fmtp:' + opus + ' ([^\\r\\n]+)')
+        section = section.replace(fmtp, '$&;stereo=1;sprop-stereo=1;maxaveragebitrate=256000')
+        if ((slot === 'music' || jam) && !section.includes('a=ptime:')) section += 'a=ptime:10\r\n'
+        return section
+      })
+      .join('')
+    await this.pc.setLocalDescription(desc)
+    this.signal({ desc })
+  }
+  handle(s: Signal) {
+    this.enqueue(async () => {
+      if (s.desc && s.desc.type === (this.offerer ? 'answer' : 'offer') && !this.pc.remoteDescription) {
+        await this.pc.setRemoteDescription(s.desc)
+        if (!this.offerer) {
+          this.transceivers = this.pc.getTransceivers()
+          this.transceivers.forEach((t) => (t.direction = 'sendrecv'))
+          await this.sync()
+          await this.describe(await this.pc.createAnswer())
+        }
+        for (const candidate of this.pending) await this.pc.addIceCandidate(candidate)
+        this.pending = []
+      } else if (s.ice) {
+        if (this.pc.remoteDescription) await this.pc.addIceCandidate(s.ice)
+        else if (this.pending.length < 100) this.pending.push(s.ice)
+      }
+    })
+  }
+  async sync() {
+    await Promise.all(
+      this.transceivers.map(async (t, i) => {
+        const slot = slots[i]
+        const stream = slot === 'system' ? 'screen' : slot
+        let track = this.room.tracks[slot] ?? null
+        if (stream === 'music' || stream === 'screen') {
+          const id = this.room.tracks[stream]?.id
+          if (!id || this.subscribed[stream] !== id) track = null
+        }
+        if (t.sender.track !== track) await t.sender.replaceTrack(track)
+      }),
+    )
+  }
+  async measure() {
+    const stats = await this.pc.getStats()
+    stats.forEach((r) => {
+      if (r.type === 'candidate-pair' && r.nominated && typeof r.currentRoundTripTime === 'number')
+        this.room.events.latency(this.id, Math.round(r.currentRoundTripTime * 1000))
+    })
+  }
+}
+
+export class Session {
+  private peer?: Peer
+  private hostId = ''
+  private id = ''
+  private upstream?: DataConnection
+  private guests = new Map<string, DataConnection>()
+  private members: Member[] = []
+  private links = new Map<string, Link>()
+  private closed = false
+  private joined = false
+  private timeout?: number
+  private interval?: number
+  tracks: Tracks = {}
+  constructor(
+    public room: Room,
+    private host: boolean,
+    private name: string,
+    public events: Events,
+  ) {}
+  async open() {
+    const ticket = await admission(this.host ? undefined : this.room.code)
+    this.hostId = ticket.host
+    this.room.code = ticket.code
+    if (this.closed) return
+    this.id = this.host ? this.hostId : 'zp-' + crypto.randomUUID()
+    const peer = (this.peer = new Peer(this.id, options))
+    this.timeout = window.setTimeout(
+      () =>
+        this.fail(
+          'Не удалось соединиться. Проверьте сеть и доступ к локальной сети. В настройках можно проверить микрофон и повторить вход.',
+        ),
+      20000,
+    )
+    peer.on('error', (e) => {
+      const error =
+        e.type === 'peer-unavailable'
+          ? 'Комната не найдена. Проверьте код или попросите автора открыть её.'
+          : e.type === 'unavailable-id'
+            ? 'Комната уже открыта. Войдите по коду.'
+            : 'Не удалось подключиться к серверу связи'
+      if (!this.joined) this.fail(error)
+      else if (!this.closed) this.events.info(error)
+    })
+    peer.on('disconnected', () => {
+      if (!this.closed && this.joined) {
+        this.events.info('Сервер связи недоступен. Новые подключения временно невозможны.')
+        window.setTimeout(() => {
+          if (!peer.destroyed && peer.disconnected) peer.reconnect()
+        }, 2500)
+      }
+    })
+    peer.on('connection', (c) => this.accept(c))
+    peer.on('open', () => {
+      if (this.closed || this.joined) return
+      if (this.host) {
+        this.members = [{ id: this.id, name: this.name, active: [], streams: {} }]
+        this.ready()
+        this.roster()
+      } else {
+        const c = (this.upstream = peer.connect(this.hostId, { reliable: true }))
+        c.on('open', async () =>
+          c.send({
+            type: 'hello',
+            name: this.name,
+            proof: await digest('guest' + this.id + this.room.code),
+          }),
+        )
+        c.on('data', (data) => this.receive(data as Packet))
+        c.on('close', () => this.fail('Организатор закрыл комнату или связь прервалась'))
+        c.on('error', () => this.fail('Потеряно соединение с организатором'))
+      }
+    })
+  }
+  private ready() {
+    clearTimeout(this.timeout)
+    this.joined = true
+    this.events.ready(this.room, this.id)
+  }
+  private accept(c: DataConnection) {
+    if (!this.host || this.closed || !/^zp-[\da-f-]{36}$/.test(c.peer)) {
+      c.close()
+      return
+    }
+    const timeout = setTimeout(() => c.close(), 10000)
+    let authenticating = false
+    c.on('data', async (data) => {
+      const p = data as Packet
+      if (!p || this.closed) return
+      if (this.guests.get(c.peer) === c) {
+        this.route(p, c.peer)
+        return
+      }
+      if (authenticating || p.type !== 'hello') return
+      authenticating = true
+      const expected = await digest('guest' + c.peer + this.room.code)
+      const proof = await digest('host' + c.peer + this.room.code)
+      if (!c.open || p.proof !== expected || this.guests.has(c.peer) || this.closed) {
+        c.close()
+        return
+      }
+      if (this.members.length >= 6) {
+        c.send({ type: 'full' })
+        return
+      }
+      clearTimeout(timeout)
+      this.guests.set(c.peer, c)
+      this.members.push({ id: c.peer, name: clip(p.name, 24) || 'Гость', active: [], streams: {} })
+      c.send({ type: 'welcome', title: this.room.title, mode: this.room.mode, proof })
+      this.roster()
+    })
+    const remove = () => {
+      clearTimeout(timeout)
+      if (this.guests.get(c.peer) !== c || this.closed) return
+      this.guests.delete(c.peer)
+      this.members = this.members.filter((m) => m.id !== c.peer)
+      this.roster()
+    }
+    c.on('close', remove)
+    c.on('error', remove)
+  }
+  private roster() {
+    this.broadcast({ type: 'roster', members: this.members })
+  }
+  private broadcast(p: Packet) {
+    this.guests.forEach((c) => c.send(p))
+    this.receive(p)
+  }
+  private route(p: Packet, from: string) {
+    const who = this.members.find((m) => m.id === from)
+    if (!who) return
+    if (p.type === 'subscribe' && (p.slot === 'music' || p.slot === 'screen')) {
+      const target = this.members.find((m) => m.id === p.to)
+      if (!target || target.streams[p.slot] !== p.token) return
+      const packet = { ...p, from }
+      if (p.to === this.id) this.receive(packet)
+      else this.guests.get(p.to)?.send(packet)
+    }
+    if (p.type === 'rtc' && p.signal) {
+      const packet = { ...p, from }
+      if (p.to === this.id) this.receive(packet)
+      else this.guests.get(p.to)?.send(packet)
+    }
+    if (p.type === 'chat' && clip(p.body, 1500))
+      this.broadcast({ type: 'chat', name: who.name, body: clip(p.body, 1500) })
+    if (p.type === 'active' && Array.isArray(p.active)) {
+      who.active = slots.filter((s) => p.active.includes(s))
+      who.streams = {}
+      for (const slot of ['screen', 'music'] as const)
+        if (who.active.includes(slot) && clip(p.streams?.[slot], 100))
+          who.streams[slot] = clip(p.streams[slot], 100)
+      this.roster()
+    }
+  }
+  private incoming = Promise.resolve()
+  private receive(p: Packet) {
+    this.incoming = this.incoming
+      .then(async () => {
+        if (this.closed || !p) return
+        if (p.type === 'full') {
+          this.fail('В комнате уже шесть участников')
+          return
+        }
+        if (p.type === 'welcome' && !this.joined && modes.includes(p.mode)) {
+          if (p.proof !== (await digest('host' + this.id + this.room.code)))
+            return this.fail('Неверный код')
+          if (this.closed) return
+          this.room = { ...this.room, title: clip(p.title, 48), mode: p.mode }
+          this.ready()
+        }
+        if (!this.joined) return
+        if (p.type === 'roster' && Array.isArray(p.members)) {
+          this.members = p.members.slice(0, 6)
+          for (const [id, link] of this.links)
+            if (!this.members.some((m) => m.id === id)) {
+              link.pc.close()
+              this.links.delete(id)
+            }
+          for (const m of this.members)
+            if (m.id !== this.id && !this.links.has(m.id))
+              this.links.set(m.id, new Link(this, m.id, this.id < m.id))
+          if (this.links.size && !this.interval)
+            this.interval = window.setInterval(
+              () => this.links.forEach((l) => void l.measure().catch(() => {})),
+              3000,
+            )
+          if (!this.links.size) {
+            clearInterval(this.interval)
+            this.interval = undefined
+          }
+          this.events.roster([...this.members])
+          this.countAudience()
+        }
+        if (p.type === 'chat')
+          this.events.message({ name: clip(p.name, 24), body: clip(p.body, 1500), time: Date.now() })
+        if (p.type === 'subscribe' && p.from && (p.slot === 'music' || p.slot === 'screen')) {
+          const link = this.links.get(p.from)
+          if (link && this.tracks[p.slot]?.id === p.token) {
+            link.subscribed[p.slot] = p.enabled ? p.token : undefined
+            this.countAudience()
+            await link.sync()
+          }
+        }
+        if (p.type === 'rtc' && p.from) this.links.get(p.from)?.handle(p.signal)
+      })
+      .catch(() => this.fail('Ошибка обмена данными'))
+  }
+  send(p: Packet) {
+    if (this.closed) return
+    if (this.host) this.route(p, this.id)
+    else this.upstream?.send(p)
+  }
+  private countAudience() {
+    const counts = { screen: 0, music: 0 }
+    for (const link of this.links.values())
+      for (const key of ['screen', 'music'] as const)
+        if (this.tracks[key] && link.subscribed[key] === this.tracks[key]?.id) counts[key]++
+    this.events.audience(counts)
+  }
+  update(tracks: Tracks) {
+    this.tracks = { ...tracks }
+    this.links.forEach((l) => l.sync().catch(() => this.events.info('Не удалось переключить источник')))
+    this.countAudience()
+    this.send({
+      type: 'active',
+      streams: { screen: tracks.screen?.id, music: tracks.music?.id },
+      active: slots.filter((s) => !!tracks[s]?.enabled),
+    })
+  }
+  private fail(reason: string) {
+    if (!this.closed) {
+      this.close()
+      this.events.error(reason)
+    }
+  }
+  close() {
+    this.closed = true
+    clearTimeout(this.timeout)
+    clearInterval(this.interval)
+    this.links.forEach((l) => l.pc.close())
+    this.peer?.destroy()
+  }
+}
