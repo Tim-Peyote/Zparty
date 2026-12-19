@@ -8,6 +8,9 @@ export default defineConfig({
   base: './',
   // The worklet has no self.location. Keep import.meta.url in the WASM loader.
   worker: { format: 'es' },
+  // Prebundle the worklet dependency before a first microphone grant.
+  // Late Vite dependency discovery otherwise reloads a live dev call.
+  optimizeDeps: { include: ['@sapphi-red/gtcrn-wasm'] },
   plugins: [react()],
   server: { watch: { ignored: ['**/src-tauri/target/**', '**/release/**'] } },
   define: { __EMOJI_GROUPS__: JSON.stringify(emoji) },
