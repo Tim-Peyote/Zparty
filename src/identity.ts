@@ -84,19 +84,8 @@ export async function register(login: string, password: string, p: Profile) {
   const key = await crypto.subtle.exportKey('jwk', keys.privateKey)
   return store({ ...profile(p), login, key }, await derive(password, salt), base64(salt))
 }
-export function backup(user: Identity) {
-  return 'ZP1:' + user.login + ':' + localStorage.getItem(keyName(user.login))
-}
-export async function unlock(login: string, password: string, transfer = ''): Promise<Identity> {
-  let data = localStorage.getItem(keyName(login))
-  if (transfer) {
-    const [format, id, record] = transfer.trim().split(':')
-    if (format !== 'ZP1' || !validLogin(id) || !record || record.length > 24000)
-      throw Error('Проверьте код переноса')
-    login = id
-    data = record
-    if (localStorage.getItem(keyName(id))) throw Error('На устройстве уже есть профиль с таким логином')
-  }
+export async function unlock(login: string, password: string): Promise<Identity> {
+  const data = localStorage.getItem(keyName(login))
   try {
     if (!data) throw Error()
     const [salt, iv, cipher] = data.split('.')
@@ -109,10 +98,9 @@ export async function unlock(login: string, password: string, transfer = ''): Pr
     const v: Vault = JSON.parse(new TextDecoder().decode(result))
     if (v.login !== login) throw Error()
     await crypto.subtle.importKey('jwk', v.key, algo, false, ['sign'])
-    if (transfer) localStorage.setItem(keyName(login), data)
     return { ...profile(v), login, vault: v, seal, salt, tag: await fingerprint(publicKey(v)) }
   } catch {
-    throw Error('Неверный логин или пароль. Для нового устройства перенесите профиль.')
+    throw Error('Неверный логин или пароль на этом устройстве')
   }
 }
 export async function revise(u: Identity, p: Profile, current: string, next: string) {

@@ -1,15 +1,6 @@
 import { useState } from 'react'
-import { Camera, Check, Copy, LogOut } from 'lucide-react'
-import {
-  backup,
-  palette,
-  profile,
-  register,
-  revise,
-  unlock,
-  type Identity,
-  type Profile,
-} from './identity'
+import { Camera, Check, LogOut } from 'lucide-react'
+import { palette, profile, register, revise, unlock, type Identity, type Profile } from './identity'
 export function Avatar({ person }: { person: Profile }) {
   const p = profile(person)
   return (
@@ -44,15 +35,20 @@ export function Account({
   guest: Profile
   apply: (person: Profile, user?: Identity) => void
 }) {
-  const [tab, setTab] = useState<'login' | 'register' | 'import' | 'edit'>(identity ? 'edit' : 'login')
+  const [tab, setTab] = useState<'login' | 'register' | 'edit'>(identity ? 'edit' : 'login')
   const [p, set] = useState(profile(identity ?? guest))
   const [login, setLogin] = useState('')
   const [password, secret] = useState('')
   const [next, change] = useState('')
-  const [transfer, code] = useState('')
   const [message, notify] = useState('')
   const [busy, wait] = useState(false)
   const edit = tab === 'edit' || tab === 'register'
+  function selectTab(value: 'login' | 'register') {
+    if (busy || value === tab) return
+    setTab(value)
+    notify('')
+    secret('')
+  }
   async function submit() {
     wait(true)
     notify('')
@@ -63,7 +59,7 @@ export function Account({
           ? await revise(identity!, p, password, next)
           : tab === 'register'
             ? await register(handle, password, p)
-            : await unlock(handle, password, tab === 'import' ? transfer : '')
+            : await unlock(handle, password)
       apply(profile(user), user)
     } catch (e) {
       notify((e as Error).message)
@@ -79,19 +75,10 @@ export function Account({
       }}
     >
       {!identity && (
-        <div className="tabs">
-          {(['login', 'register', 'import'] as const).map((item) => (
-            <button
-              key={item}
-              type="button"
-              className={item === tab ? 'selected' : ''}
-              onClick={() => {
-                setTab(item)
-                notify('')
-                secret('')
-              }}
-            >
-              {{ login: 'Вход', register: 'Регистрация', import: 'Перенос' }[item]}
+        <div className="segmented" role="group" aria-label="Доступ к профилю">
+          {(['login', 'register'] as const).map((item) => (
+            <button key={item} type="button" aria-pressed={item === tab} onClick={() => selectTab(item)}>
+              {item === 'login' ? 'Вход' : 'Регистрация'}
             </button>
           ))}
         </div>
@@ -157,11 +144,6 @@ export function Account({
             />
           </label>
         </>
-      ) : tab === 'import' ? (
-        <label>
-          Код переноса
-          <input required maxLength={25000} value={transfer} onChange={(e) => code(e.target.value)} />
-        </label>
       ) : (
         <label>
           Логин
@@ -188,11 +170,8 @@ export function Account({
           />
         </label>
       )}
-      {!identity && (
-        <small>
-          Профиль зашифрован на этом устройстве. Для входа на другом устройстве нужен код переноса и
-          пароль. Восстановления по почте нет.
-        </small>
+      {tab === 'register' && (
+        <small>Профиль хранится на этом устройстве. Восстановить пароль по почте нельзя.</small>
       )}
       {message && <small role="status">{message}</small>}
       <button className="primary" disabled={busy}>
@@ -202,30 +181,13 @@ export function Account({
               register: 'Зарегистрироваться',
               edit: 'Сохранить',
               login: 'Войти',
-              import: 'Перенести профиль',
             }[tab]}
       </button>
       {identity && (
-        <div className="row">
-          <button
-            type="button"
-            onClick={async () => {
-              try {
-                await navigator.clipboard.writeText(backup(identity))
-                notify('Код переноса скопирован. Храните его отдельно от пароля.')
-              } catch {
-                notify('Буфер обмена недоступен')
-              }
-            }}
-          >
-            <Copy />
-            Код переноса
-          </button>
-          <button type="button" onClick={() => apply(profile({ name: 'Гость' }))}>
-            <LogOut />
-            Выйти
-          </button>
-        </div>
+        <button type="button" onClick={() => apply(profile({ name: 'Гость' }))}>
+          <LogOut />
+          Выйти
+        </button>
       )}
     </form>
   )

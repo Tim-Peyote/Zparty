@@ -104,6 +104,10 @@ test('opt-in screen and music, then eight clients in one channel', { timeout: 13
   await preview.waitForFunction(() => window.micInput.readyState === 'ended')
   await preview.close()
   await click(host, 'Войти в аккаунт')
+  assert.deepEqual(
+    await host.getByRole('group', { name: 'Доступ к профилю' }).getByRole('button').allTextContents(),
+    ['Вход', 'Регистрация'],
+  )
   await click(host, 'Регистрация')
   await host.getByLabel('Отображаемое имя').fill('Артём')
   await host.getByLabel('Логин').fill('soundtest')
@@ -111,7 +115,12 @@ test('opt-in screen and music, then eight clients in one channel', { timeout: 13
   await click(host, 'Зарегистрироваться')
   await host.locator('.me').filter({ hasText: 'Артём' }).waitFor()
   await click(host, 'Профиль')
+  assert.deepEqual(await host.locator('dialog form button:not(.palette button)').allTextContents(), [
+    'Сохранить',
+    'Выйти',
+  ])
   await click(host, 'Выйти')
+  await host.reload()
   await click(host, 'Войти в аккаунт')
   await host.getByLabel('Логин').fill('soundtest')
   await host.getByLabel('Пароль', { exact: true }).fill('test-failure')

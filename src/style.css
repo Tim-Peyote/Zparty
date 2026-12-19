@@ -871,16 +871,11 @@ footer button.on:hover,
   border-radius: 50%;
   object-fit: cover;
 }
-.tabs,
 .persona,
 .palette {
   display: flex;
   align-items: center;
   gap: 8px;
-}
-.tabs button {
-  flex: 1;
-  padding: 10px 12px;
 }
 .persona {
   gap: 26px;
@@ -1088,10 +1083,6 @@ footer button.on:hover,
   }
   .dialogBody {
     padding: 16px;
-  }
-  .tabs button {
-    padding: 9px 5px;
-    font-size: 13px;
   }
   .who {
     left: 4px;

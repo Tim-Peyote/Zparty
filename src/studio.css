@@ -641,8 +641,7 @@
   background: #e2e4e6;
 }
 .chalk ~ dialog :is(.segmented, .voiceModes) button[aria-pressed='true'],
-.chalk ~ dialog .sources button[aria-pressed='true'],
-.chalk ~ dialog .tabs button.selected {
+.chalk ~ dialog .sources button[aria-pressed='true'] {
   color: var(--accent);
   background: white;
   box-shadow: 0 1px 4px #181a1d21;
