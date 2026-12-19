@@ -75,7 +75,7 @@ function EmojiPanel({ insert }: { insert: (emoji: string) => void }) {
             type="button"
             className="icon"
             key={i}
-            title={titles[i]}
+            data-tip={titles[i]}
             aria-label={titles[i]}
             aria-pressed={i === category}
             onClick={() => choose(i)}
@@ -385,7 +385,7 @@ export function Composer({
         className="icon"
         type="button"
         aria-label="GIF"
-        title="GIF"
+        data-tip="Найти GIF на GIPHY"
         aria-expanded={panel === 'gif'}
         onClick={() => show(panel === 'gif' ? null : 'gif')}
       >
@@ -395,7 +395,7 @@ export function Composer({
         className="icon"
         type="button"
         aria-label="Эмодзи"
-        title="Эмодзи"
+        data-tip="Добавить эмодзи"
         aria-expanded={panel === 'emoji'}
         onClick={() => show(panel === 'emoji' ? null : 'emoji')}
       >

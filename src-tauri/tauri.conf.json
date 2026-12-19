@@ -1,7 +1,7 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
   "productName": "ZParty",
-  "version": "0.1.0",
+  "version": "0.1.0-alpha.10",
   "identifier": "com.timpeyote.zparty",
   "build": {
     "frontendDist": "../dist",
@@ -34,7 +34,7 @@
       "icons/icon.icns",
       "icons/icon.ico"
     ],
-    "macOS": { "minimumSystemVersion": "14.0", "signingIdentity": "-" },
+    "macOS": { "minimumSystemVersion": "14.0", "bundleVersion": "10", "signingIdentity": "-" },
     "windows": { "nsis": { "installMode": "currentUser", "languages": ["Russian", "English"] } }
   }
 }

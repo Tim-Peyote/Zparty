@@ -111,8 +111,9 @@ export function Choice({
       r = node.getBoundingClientRect()
     const area = node.closest('.prefBody,dialog')?.getBoundingClientRect()
     const below = (area?.bottom ?? window.innerHeight) - r.bottom - 14
-    const above = r.top - (area?.top ?? 0) - 14
-    const up = below < Math.min(230, options.length * 42 + 12) && above > below
+    const above = root.current!.getBoundingClientRect().top - (area?.top ?? 0) - 14
+    const needed = Math.min(236, options.length * 42 + (compact ? 46 : 12))
+    const up = (!!node.closest('.micMenu') && above >= needed) || (below < needed && above > below)
     position({
       above: up,
       left: Math.max(8, Math.min(window.innerWidth - 226, r.right - 160)) - r.left,
@@ -149,7 +150,8 @@ export function Choice({
         aria-expanded={open}
         aria-activedescendant={open ? id + '-' + cursor : undefined}
         disabled={disabled}
-        title={compact ? label : options[selected]?.label}
+        data-tip={compact ? label : undefined}
+        title={compact ? undefined : options[selected]?.label}
         className="choiceButton"
         onBlur={() => show(false)}
         onClick={(e) => {

@@ -110,7 +110,7 @@ export function Broadcasts({
             )}
             <button
               onClick={() => toggle(f)}
-              title={label + ' · ' + title}
+              data-tip={label + ' · ' + title}
               aria-label={label}
               className={stop ? 'feedStop' : own || active ? '' : 'primary'}
             >

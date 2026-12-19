@@ -3,12 +3,22 @@ import modelUrl from '@sapphi-red/gtcrn-wasm/gtcrn.wasm?url'
 import type { Preferences } from './media'
 
 type Chain = {
+  neural: boolean
   raw: MediaStreamTrack
   close: () => void
   node: AudioWorkletNode
   gain: (enable: boolean) => void
 }
 const chains = new WeakMap<MediaStreamTrack, Chain>()
+export function hasVoiceProcessor(track: MediaStreamTrack) {
+  return chains.has(track)
+}
+export function setStrength(track: MediaStreamTrack, strength: Preferences['strength']) {
+  const chain = chains.get(track)
+  if (!chain?.neural) return false
+  chain.node.port.postMessage({ strength })
+  return true
+}
 export function deviceOf(track?: MediaStreamTrack) {
   return track ? (chains.get(track)?.raw ?? track).getSettings().deviceId : undefined
 }
@@ -90,7 +100,7 @@ export async function microphone(p: Preferences, notice: (v: string) => void) {
       channelCount: 1,
       channelCountMode: 'explicit',
       outputChannelCount: [1],
-      processorOptions: { binary, studio },
+      processorOptions: { binary, studio, strength: p.strength },
     })
     const processor = node
     await deadline(
@@ -157,13 +167,13 @@ export async function microphone(p: Preferences, notice: (v: string) => void) {
         source = next
         input = replacement
         input.onended = lost
-        chains.set(output, { raw: input, close, node: processor, gain })
+        chains.set(output, { neural, raw: input, close, node: processor, gain })
       } catch {
         replacement?.stop()
         if (!closed && ticket === sequence) notice('Не удалось изменить автоусиление микрофона.')
       }
     }
-    chains.set(output, { raw: input, close, node, gain })
+    chains.set(output, { neural, raw: input, close, node, gain })
     return dest.stream
   } catch (e) {
     raw?.stop()

@@ -1,4 +1,4 @@
-import { deviceOf, disposeTrack, microphone, setStudio } from './microphone'
+import { deviceOf, disposeTrack, microphone, setStudio, setStrength } from './microphone'
 import { attachQuality, type Surface } from './stream'
 import type { Slot, Tracks } from './rtc'
 
@@ -17,6 +17,7 @@ export type Preferences = {
   ptt: boolean
   hotkey: string
   neural: boolean
+  strength: 1 | 2 | 3
   studio: boolean
   noise: boolean
   resolution: number
@@ -35,6 +36,7 @@ export const defaults: Preferences = {
   output: '',
   music: '',
   neural: true,
+  strength: 3,
   studio: false,
   noise: true,
   echo: true,
@@ -88,12 +90,14 @@ export class Capture {
   updateVoice(p: Preferences, old: Preferences) {
     const mic = this.tracks.mic
     if (!mic && !this.pending.has('mic')) return
+    const strengthChanged = p.strength !== old.strength && p.noise && p.neural
     const reset =
       p.mic !== old.mic ||
       p.noise !== old.noise ||
       p.neural !== old.neural ||
       p.echo !== old.echo ||
-      p.agc !== old.agc
+      p.agc !== old.agc ||
+      (strengthChanged && (!mic || this.pending.has('mic') || !setStrength(mic, p.strength)))
     if (!reset && p.studio === old.studio && p.ptt === old.ptt) return
     if (p.ptt !== old.ptt) this.gate(!p.ptt)
     if (

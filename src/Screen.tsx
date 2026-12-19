@@ -414,7 +414,7 @@ export function Screen({
       )}
       <button
         className="icon expandVideo"
-        title={full ? 'Выйти из полноэкранного режима' : 'На весь экран'}
+        aria-label={full ? 'Выйти из полноэкранного режима' : 'На весь экран'}
         onClick={toggle}
       >
         {full ? <Minimize /> : <Maximize />}

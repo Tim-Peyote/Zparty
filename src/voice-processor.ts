@@ -55,17 +55,31 @@ class Studio {
     return Math.abs(y) < 0.72 ? y : Math.sign(y) * (0.72 + 0.16 * Math.tanh((Math.abs(y) - 0.72) / 0.16))
   }
 }
+// GTCRN 0.0.3 at 48 kHz delays the signal by 890 samples (STFT + resampling).
+// Align the bypass with that delay and the additional worklet frame before
+// blending, otherwise a partial mix produces a hollow, doubled voice.
+const modelDelay = 890
+const mixFor = (strength: number) => (strength === 1 ? 0.68 : strength === 2 ? 0.92 : 1)
 class VoiceProcessor extends AudioWorkletProcessor {
   private model?: GtcrnProcessor
   private input = new Float32Array(FRAME_SIZE_48K)
   private rendered = new Float32Array(FRAME_SIZE_48K)
   private cursor = 0
+  private dry = new Float32Array(FRAME_SIZE_48K + modelDelay)
+  private dryIndex = 0
+  private suppression = 1
+  private desiredSuppression = 1
   private studio = new Studio()
   private mix = 0
   private target = 0
   private stopped = false
-  constructor({ processorOptions }: { processorOptions: { binary?: ArrayBuffer; studio: boolean } }) {
+  constructor({
+    processorOptions,
+  }: {
+    processorOptions: { binary?: ArrayBuffer; studio: boolean; strength: number }
+  }) {
     super()
+    this.desiredSuppression = this.suppression = mixFor(processorOptions.strength)
     this.target = this.mix = Number(processorOptions.studio)
     this.port.onmessage = ({ data }) => {
       if (data === 'stop') {
@@ -73,6 +87,7 @@ class VoiceProcessor extends AudioWorkletProcessor {
         this.model?.destroy()
         this.model = undefined
       } else if (typeof data === 'boolean') this.target = Number(data)
+      else if (data?.strength) this.desiredSuppression = mixFor(data.strength)
     }
     void this.start(processorOptions.binary)
   }
@@ -99,7 +114,12 @@ class VoiceProcessor extends AudioWorkletProcessor {
       if (this.model) {
         // Feed one continuous frame even when render quanta change size.
         this.input[this.cursor] = x
-        x = this.rendered[this.cursor]
+        const dry = this.dry[this.dryIndex]
+        this.dry[this.dryIndex] = x
+        if (++this.dryIndex === this.dry.length) this.dryIndex = 0
+        const delta = this.desiredSuppression - this.suppression
+        this.suppression += Math.max(-1 / 1024, Math.min(1 / 1024, delta))
+        x = dry + (this.rendered[this.cursor] - dry) * this.suppression
         if (++this.cursor === FRAME_SIZE_48K) {
           this.rendered.set(this.model.process(this.input))
           this.cursor = 0

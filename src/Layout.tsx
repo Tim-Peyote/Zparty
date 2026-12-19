@@ -8,7 +8,7 @@ export function LayoutSwitch({ focused, select }: { focused: boolean; select: (m
     <div className="viewSwitch" data-focus={focused} role="group" aria-label="Вид комнаты">
       <button
         className="icon"
-        title="Сетка"
+        data-tip="Сетка · все участники одного размера"
         aria-label="Сетка"
         aria-pressed={!focused}
         onClick={() => select('grid')}
@@ -17,7 +17,7 @@ export function LayoutSwitch({ focused, select }: { focused: boolean; select: (m
       </button>
       <button
         className="icon"
-        title="Фокус"
+        data-tip="Фокус · увеличить выбранное видео"
         aria-label="Фокус"
         aria-pressed={focused}
         onClick={() => select('focus')}
@@ -39,7 +39,7 @@ export function PinTile({
 }) {
   const label = (selected ? 'Открепить ' : 'Закрепить ') + name
   return (
-    <button className="icon pin" title={label} aria-label={label} onClick={change}>
+    <button className="icon pin" data-tip={label} aria-label={label} onClick={change}>
       {selected ? <PinOff /> : <Pin />}
     </button>
   )

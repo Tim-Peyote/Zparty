@@ -1,4 +1,4 @@
-import { disposeTrack, microphone, setStudio } from './microphone'
+import { disposeTrack, microphone, setStudio, setStrength } from './microphone'
 import { useEffect, useRef, useState, type CSSProperties } from 'react'
 import {
   AudioLines,
@@ -319,6 +319,18 @@ export function Settings({
               <VoiceSettings
                 p={p}
                 set={(next) => {
+                  if (
+                    test &&
+                    p.neural &&
+                    p.noise &&
+                    next.neural &&
+                    next.noise &&
+                    p.strength !== next.strength &&
+                    setStrength(test.getAudioTracks()[0], next.strength)
+                  ) {
+                    set(next)
+                    return
+                  }
                   if (
                     test &&
                     next.studio !== p.studio &&

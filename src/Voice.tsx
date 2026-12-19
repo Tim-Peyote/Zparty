@@ -1,9 +1,153 @@
-import { Radio } from 'lucide-react'
-import { Choice } from './Choice'
-import { useEffect } from 'react'
+import { createPortal } from 'react-dom'
+import { sounds } from './feedback'
+import { MicVocal, ChevronUp } from 'lucide-react'
+import { Choice, audioOptions, systemDevice } from './Choice'
+import { useEffect, useRef, useState, useLayoutEffect } from 'react'
 import { register, unregister } from '@tauri-apps/plugin-global-shortcut'
 import { native } from './native'
+import { hasVoiceProcessor } from './microphone'
 import type { Capture, Preferences } from './media'
+
+const modes = [
+  { value: 'off', label: 'Выкл.' },
+  { value: 'standard', label: 'Стандартное' },
+  { value: '1', label: 'Мягкое' },
+  { value: '2', label: 'Среднее' },
+  { value: '3', label: 'Сильное' },
+]
+function NoiseChoice({ p, set }: { p: Preferences; set: (p: Preferences) => void }) {
+  const mode = !p.noise ? 'off' : !p.neural ? 'standard' : String(p.strength)
+  return (
+    <Choice
+      label="Шумоподавление"
+      options={modes}
+      value={mode}
+      change={(value) => {
+        if (value === mode) return
+        const strength = value === '1' ? 1 : value === '2' ? 2 : value === '3' ? 3 : p.strength
+        set({ ...p, noise: value !== 'off', neural: value !== 'standard', strength })
+      }}
+    />
+  )
+}
+
+export function MicMenu({
+  p,
+  set,
+  mic,
+  devices,
+}: {
+  p: Preferences
+  set: (p: Preferences) => void
+  mic?: MediaStreamTrack
+  devices: MediaDeviceInfo[]
+}) {
+  const button = useRef<HTMLButtonElement>(null)
+  const panel = useRef<HTMLDivElement>(null)
+  const [open, show] = useState(false)
+  const state = !p.studio
+    ? ''
+    : !mic
+      ? 'Включится вместе с микрофоном'
+      : !hasVoiceProcessor(mic)
+        ? 'Обработка недоступна'
+        : !mic.enabled
+          ? 'Микрофон заглушён'
+          : ''
+  useLayoutEffect(() => {
+    if (!open) return
+    const box = panel.current!,
+      anchor = button.current!
+    const position = () => {
+      const rect = anchor.getBoundingClientRect()
+      const left = Math.max(8, Math.min(innerWidth - box.offsetWidth - 8, rect.left - 120))
+      const top =
+        rect.top >= box.offsetHeight + 16
+          ? rect.top - 8 - box.offsetHeight
+          : Math.min(innerHeight - box.offsetHeight - 8, rect.bottom + 8)
+      box.style.left = left + 'px'
+      box.style.top = Math.max(8, top) + 'px'
+    }
+    position()
+    const size = new ResizeObserver(position)
+    size.observe(box)
+    const close = () => show(false)
+    const outside = (e: Event) => {
+      if (!box.contains(e.target as Node) && !anchor.contains(e.target as Node)) close()
+    }
+    const key = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !e.defaultPrevented) {
+        close()
+        anchor.focus({ preventScroll: true })
+      }
+    }
+    document.addEventListener('pointerdown', outside, true)
+    document.addEventListener('focusin', outside)
+    document.addEventListener('keydown', key)
+    window.addEventListener('resize', close)
+    box.focus({ preventScroll: true })
+    return () => {
+      size.disconnect()
+      document.removeEventListener('pointerdown', outside, true)
+      document.removeEventListener('focusin', outside)
+      document.removeEventListener('keydown', key)
+      window.removeEventListener('resize', close)
+    }
+  }, [open])
+  return (
+    <>
+      <button
+        ref={button}
+        className="micMenuButton"
+        type="button"
+        aria-label="Настройки микрофона"
+        data-tip="Микрофон, шумоподавление и студийный голос"
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        aria-controls={open ? 'mic-menu' : undefined}
+        onClick={() => show(!open)}
+      >
+        <ChevronUp />
+      </button>
+      {open &&
+        createPortal(
+          <div
+            id="mic-menu"
+            tabIndex={-1}
+            ref={panel}
+            className="micMenu"
+            role="dialog"
+            aria-label="Настройки микрофона"
+          >
+            <Choice
+              label="Устройство ввода"
+              value={p.mic}
+              placeholder="Вход недоступен"
+              options={[systemDevice, ...audioOptions(devices)]}
+              change={(mic) => set({ ...p, mic })}
+            />
+            <NoiseChoice p={p} set={set} />
+            <button
+              type="button"
+              className="studioQuick"
+              aria-pressed={p.studio}
+              aria-label="Студийный голос"
+              data-tip="Выравнивает громкость микрофона и смягчает резкие звуки"
+              onClick={() => {
+                set({ ...p, studio: !p.studio })
+                sounds.play('switch')
+              }}
+            >
+              Студийный голос
+              <span className="studioTrack" aria-hidden="true" />
+            </button>
+            {state && <small role="status">{state}</small>}
+          </div>,
+          button.current!.closest('.workspace')!,
+        )}
+    </>
+  )
+}
 
 const keys = ['Control+Shift+Space', 'Control+Shift+V', 'Alt+Shift+Space', 'F8', 'F9']
 export function VoiceSettings({ p, set }: { p: Preferences; set: (p: Preferences) => void }) {
@@ -42,34 +186,16 @@ export function VoiceSettings({ p, set }: { p: Preferences; set: (p: Preferences
             onChange={(e) => set({ ...p, studio: e.target.checked })}
           />
           <span>
-            <Radio />
+            <MicVocal />
             Студийный голос
           </span>
         </label>
-        <small>Эквалайзер, компрессор, смягчение свистящих и ограничение пиков.</small>
+        <small>
+          Выравнивает громкость микрофона и смягчает резкие звуки. Звук трансляций и репетиций остаётся
+          без изменений.
+        </small>
       </div>
-      <fieldset>
-        <legend>Шумоподавление</legend>
-        <div className="segmented noiseMode" role="group" aria-label="Шумоподавление">
-          <button type="button" aria-pressed={!p.noise} onClick={() => set({ ...p, noise: false })}>
-            Выкл.
-          </button>
-          <button
-            type="button"
-            aria-pressed={p.noise && !p.neural}
-            onClick={() => set({ ...p, noise: true, neural: false })}
-          >
-            Стандартное
-          </button>
-          <button
-            type="button"
-            aria-pressed={p.noise && p.neural}
-            onClick={() => set({ ...p, noise: true, neural: true })}
-          >
-            Нейросеть
-          </button>
-        </div>
-      </fieldset>
+      <NoiseChoice p={p} set={set} />
       <label className="check">
         <input
           type="checkbox"

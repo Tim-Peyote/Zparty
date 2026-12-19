@@ -61,7 +61,7 @@ export function AudioStats({
       <button
         className="signalStats"
         aria-label={'Качество звука · ' + name}
-        title="Качество звука"
+        data-tip="Качество звука и задержка"
         onClick={() => {
           update({})
           show(true)

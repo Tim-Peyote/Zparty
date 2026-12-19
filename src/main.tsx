@@ -1,16 +1,16 @@
+import { Tooltips } from './Tooltips'
 import { Settings } from './Settings'
 import { Choice, audioOptions, systemDevice, useDevices } from './Choice'
 import { sounds, useFeedback } from './feedback'
 import { Composer, MessageBody } from './Composer'
 import { LayoutSwitch, PinTile, useTileMotion, type Layout } from './Layout'
 import { changeQuality, surfaceName } from './stream'
-import { usePushToTalk } from './Voice'
+import { MicMenu, usePushToTalk } from './Voice'
 import { Screen, ScreenPicker } from './Screen'
 import { useEffect, useRef, useState, type ReactNode, type CSSProperties } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
   AudioLines,
-  Radio,
   Copy,
   PanelLeft,
   ArrowRight,
@@ -188,6 +188,7 @@ function Lobby({
   identity,
   settings,
   preview,
+  micMenu,
   tracks,
   reset,
   saveName,
@@ -199,6 +200,7 @@ function Lobby({
   identity?: Identity
   settings: () => void
   preview: Capture
+  micMenu: ReactNode
   tracks: Tracks
   reset: () => void
   join: (name: string) => void
@@ -258,7 +260,7 @@ function Lobby({
             <button
               type="button"
               className="icon"
-              title={tracks.mic ? 'Выключить микрофон' : 'Проверить и включить микрофон'}
+              data-tip={tracks.mic ? 'Выключить микрофон' : 'Проверить и включить микрофон'}
               aria-label="Микрофон при входе"
               disabled={pending}
               aria-pressed={!!tracks.mic}
@@ -266,10 +268,11 @@ function Lobby({
             >
               {tracks.mic ? <Mic /> : <MicOff />}
             </button>
+            {micMenu}
             <button
               type="button"
               className="icon"
-              title={tracks.camera ? 'Выключить камеру' : 'Проверить и включить камеру'}
+              data-tip={tracks.camera ? 'Выключить камеру' : 'Проверить и включить камеру'}
               aria-label="Камера при входе"
               disabled={pending}
               aria-pressed={!!tracks.camera}
@@ -277,7 +280,7 @@ function Lobby({
             >
               {tracks.camera ? <Video /> : <VideoOff />}
             </button>
-            <button type="button" className="icon" title="Настройки звука" onClick={settings}>
+            <button type="button" className="icon" aria-label="Настройки звука" onClick={settings}>
               <Settings2 />
             </button>
           </div>
@@ -626,21 +629,7 @@ function App() {
   }
   const currentMic = room ? local.mic : previewTracks.mic
   const sideControls = !compact && !collapsed
-  const studioToggle = (
-    <button
-      type="button"
-      aria-pressed={prefs.studio}
-      aria-label="Студийный голос"
-      className="studioQuick icon"
-      title={prefs.studio ? 'Выключить студийный голос' : 'Включить студийный голос'}
-      onClick={() => {
-        save({ ...prefs, studio: !prefs.studio })
-        sounds.play('switch')
-      }}
-    >
-      <Radio />
-    </button>
-  )
+  const micMenu = <MicMenu p={prefs} set={save} mic={currentMic} devices={access.devices} />
   const controls = (
     <>
       <div className="quickPair">
@@ -648,7 +637,7 @@ function App() {
           className={'icon ' + (!currentMic ? 'muted' : '')}
           aria-pressed={!!currentMic}
           aria-label="Микрофон"
-          title={
+          data-tip={
             currentMic
               ? prefs.ptt && !currentMic.enabled
                 ? 'Рация · ' + prefs.hotkey
@@ -664,20 +653,12 @@ function App() {
         >
           {currentMic ? <Mic /> : <MicOff />}
         </button>
-        {sideControls && audioOptions(access.devices).length > 0 && (
-          <Choice
-            compact
-            label="Устройство ввода"
-            value={prefs.mic}
-            options={[systemDevice, ...audioOptions(access.devices)]}
-            change={(mic) => save({ ...prefs, mic })}
-          />
-        )}
+        {micMenu}
       </div>
       <div className="quickPair">
         <button
           className={'icon ' + (deaf ? 'muted' : '')}
-          title={deaf ? 'Включить звук' : 'Выключить звук'}
+          data-tip={deaf ? 'Включить звук' : 'Выключить звук'}
           aria-label="Звук"
           aria-pressed={!deaf}
           onClick={() => setDeaf(!deaf)}
@@ -696,7 +677,6 @@ function App() {
             />
           )}
       </div>
-      {sideControls && studioToggle}
     </>
   )
   const activeChannel = room ? selected : selected.id === 'remote' ? presets[0] : selected
@@ -727,6 +707,7 @@ function App() {
   const nick = me?.name ?? prefs.name
   return (
     <>
+      <Tooltips />
       <div className={'workspace ' + (dark ? 'graphite' : 'chalk') + (collapsed ? ' collapsed' : '')}>
         <section className="sidebar">
           <div className="brand">
@@ -735,7 +716,7 @@ function App() {
             <button
               className="icon fold"
               aria-label="Скрыть каналы"
-              title="Скрыть каналы"
+              data-tip="Скрыть каналы"
               onClick={() => collapse(true)}
             >
               <PanelLeft />
@@ -746,7 +727,7 @@ function App() {
               Каналы
               <button
                 className="icon"
-                title="Создать канал"
+                data-tip="Создать канал"
                 aria-label="Создать канал"
                 onClick={() => create()}
               >
@@ -771,7 +752,7 @@ function App() {
                     {current && room ? (
                       <button
                         className="icon"
-                        title="Пригласить в канал"
+                        aria-label="Пригласить в канал"
                         onClick={() => (setNotice(''), setModal('invite'))}
                       >
                         <UserPlus />
@@ -780,7 +761,7 @@ function App() {
                       custom.includes(c) && (
                         <button
                           className="icon del"
-                          title="Удалить канал"
+                          aria-label="Удалить канал"
                           onClick={() => {
                             setRemove(c)
                             setModal('remove')
@@ -832,7 +813,7 @@ function App() {
             <button
               className="me"
               aria-label="Профиль"
-              title={identity ? '@' + identity.login + ' · ' + identity.tag : 'Вход и регистрация'}
+              data-tip={identity ? '@' + identity.login + ' · ' + identity.tag : 'Вход и регистрация'}
               onClick={() => setModal('account')}
             >
               <Avatar person={identity ?? me ?? profile({ name: nick })} />
@@ -842,7 +823,7 @@ function App() {
             <button
               className="icon"
               aria-label="Настройки"
-              title="Настройки"
+              data-tip="Настройки"
               onClick={() => setModal('settings')}
             >
               <SettingsIcon />
@@ -854,7 +835,7 @@ function App() {
             {collapsed && (
               <button
                 className="icon unfold"
-                title="Показать каналы"
+                data-tip="Показать каналы"
                 aria-label="Показать каналы"
                 onClick={() => collapse(false)}
               >
@@ -880,19 +861,22 @@ function App() {
               {room?.protected && <LockKeyhole />}
             </div>
             {!room && !identity && (
-              <button className="invite" onClick={() => setModal('account')}>
+              <button className="invite" data-tip="Войти в аккаунт" onClick={() => setModal('account')}>
                 <UserPlus />
                 Войти в аккаунт
               </button>
             )}
-            {!sideControls && studioToggle}
             {room && (
               <>
                 <span className="count" title="Участники">
                   <Users />
                   {members.length}
                 </span>
-                <button className="invite" onClick={() => (setNotice(''), setModal('invite'))}>
+                <button
+                  className="invite"
+                  data-tip="Пригласить по ссылке или коду"
+                  onClick={() => (setNotice(''), setModal('invite'))}
+                >
                   <UserPlus />
                   Пригласить
                 </button>
@@ -900,7 +884,7 @@ function App() {
                 <button
                   aria-label="Чат"
                   aria-expanded={chat}
-                  title={unread ? 'Новых сообщений: ' + unread : 'Чат канала'}
+                  data-tip={unread ? 'Новых сообщений: ' + unread : chat ? 'Скрыть чат' : 'Открыть чат'}
                   className={'icon ' + (chat ? 'lit ' : '') + (unread ? 'unread' : '')}
                   onClick={toggleChat}
                 >
@@ -917,6 +901,7 @@ function App() {
                 nick={nick}
                 identity={identity}
                 preview={previewDevices}
+                micMenu={sideControls ? null : micMenu}
                 tracks={previewTracks}
                 reset={() => {
                   previewDevices.clear()
@@ -1057,7 +1042,7 @@ function App() {
                       onClick={() => toggle('camera')}
                       aria-label="Камера"
                       aria-pressed={!!local.camera}
-                      title={local.camera ? 'Выключить камеру' : 'Включить камеру'}
+                      data-tip={local.camera ? 'Выключить камеру' : 'Включить камеру'}
                     >
                       {local.camera ? <Video /> : <VideoOff />}
                     </button>
@@ -1066,7 +1051,7 @@ function App() {
                       aria-label={local.screen ? 'Остановить' : 'Трансляция'}
                       className={local.screen ? 'on' : ''}
                       onClick={screen}
-                      title={
+                      data-tip={
                         local.screen
                           ? 'Остановить трансляцию'
                           : 'Показать игру, окно приложения или весь экран'
@@ -1080,14 +1065,14 @@ function App() {
                         className="gear"
                         onClick={() => setModal('quality')}
                         aria-label="Качество трансляции"
-                        title="Качество трансляции"
+                        data-tip="Качество трансляции"
                       >
                         <Settings2 />
                       </button>
                     )}
                     <button
                       aria-label={local.music ? 'Завершить пати' : 'Пати'}
-                      title={
+                      data-tip={
                         local.music ? 'Завершить пати' : 'Передать звук компьютера или начать репетицию'
                       }
                       className={local.music ? 'on' : ''}
@@ -1100,7 +1085,7 @@ function App() {
                       className="danger"
                       onClick={disconnect}
                       aria-label="Выйти"
-                      title="Выйти из канала"
+                      data-tip="Выйти из канала"
                     >
                       <PhoneOff />
                     </button>
@@ -1111,7 +1096,7 @@ function App() {
                 <aside>
                   <div className="row">
                     <h3>Чат</h3>
-                    <button className="icon" title="Скрыть чат" onClick={toggleChat}>
+                    <button className="icon" aria-label="Скрыть чат" onClick={toggleChat}>
                       <X />
                     </button>
                   </div>
