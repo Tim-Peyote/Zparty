@@ -1,7 +1,8 @@
 use crate::{
-    audio::{self, Frame, Input, Mixer},
+    audio::{self, Frame, Input, Mixer, Slot},
     protocol::{self, Handshake, Join, random_code},
     rtc::Peer,
+    video::{self, Broadcast, Packet, Share},
 };
 use anyhow::{Context, Result, bail};
 use futures_util::{SinkExt, StreamExt};
@@ -50,6 +51,8 @@ pub enum Event {
         mic: bool,
         music: bool,
         audience: usize,
+        sharing: bool,
+        viewers: usize,
         watching: Vec<String>,
     },
     Notice(String),
@@ -62,6 +65,8 @@ pub enum Command {
         device: Option<String>,
     },
     Listen(String, String),
+    Watch(String, String),
+    Share(Option<Share>),
     Processing(u8),
     Leave,
     #[cfg(test)]
@@ -71,30 +76,38 @@ pub enum Command {
 }
 pub struct Connection {
     pub commands: mpsc::Sender<Command>,
+    pub pictures: async_channel::Receiver<video::Picture>,
     pub events: async_channel::Receiver<Event>,
 }
 pub fn connect(options: Join, processing: u8) -> Connection {
     let (commands, rx) = mpsc::channel(64);
     let (tx, events) = async_channel::bounded(256);
+    let (screen_tx, pictures) = async_channel::bounded(1);
     std::thread::spawn(move || {
         let result = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
             .map_err(anyhow::Error::from)
-            .and_then(|rt| rt.block_on(run(options, processing, rx, &tx)));
+            .and_then(|rt| rt.block_on(run(options, processing, rx, &tx, screen_tx)));
         if let Err(e) = result {
             let _ = tx.send_blocking(Event::Closed(e.to_string()));
         }
     });
-    Connection { commands, events }
+    Connection {
+        commands,
+        events,
+        pictures,
+    }
 }
 struct Call {
+    pictures: video::Sink,
+    screen: Option<Broadcast>,
     state: CallState,
     members: Vec<Member>,
     peers: HashMap<String, Peer>,
     watching: Vec<String>,
-    sources: [Option<Input>; 2],
-    generation: [u64; 2],
+    sources: [Option<Input>; 3],
+    generation: [u64; 3],
     token: Option<String>,
     mixer: Mixer,
     output: Option<cpal::Stream>,
@@ -108,6 +121,8 @@ impl Call {
             mic: self.sources[0].is_some(),
             music: self.sources[1].is_some(),
             audience: self.state.count("music"),
+            sharing: self.screen.is_some(),
+            viewers: self.state.count("screen"),
             watching: self.watching.clone(),
         }
     }
@@ -119,8 +134,17 @@ impl Call {
                     .streams
                     .get("music")
                     .is_some_and(|t| self.watching.contains(&format!("{}:music:{t}", m.id)));
-                peer.listen
-                    .store(voice | if listen { 2 } else { 0 }, Ordering::Release);
+                let screen = m
+                    .streams
+                    .get("screen")
+                    .map(|t| format!("{}:screen:{t}", m.id))
+                    .filter(|k| self.watching.contains(k));
+                let system = screen.is_some() && m.live("system");
+                *peer.selection.lock().unwrap() = screen;
+                peer.listen.store(
+                    voice | (u8::from(listen) << 1) | (u8::from(system) << 2),
+                    Ordering::Release,
+                );
             }
         }
     }
@@ -135,6 +159,7 @@ impl Call {
             self.rtc.clone(),
             self.mixer.clone(),
             self.local,
+            self.pictures.clone(),
         )
         .await?;
         if offerer {
@@ -161,6 +186,11 @@ impl Call {
         )?;
         self.members = serde_json::from_value(data.clone())?;
         self.watching = plan.watching;
+        if !plan.remove.is_empty()
+            && let Some(s) = &self.screen
+        {
+            s.viewers(self.state.count("screen"));
+        }
         for id in plan.remove {
             if let Some(peer) = self.peers.remove(&id) {
                 peer.close().await;
@@ -174,26 +204,28 @@ impl Call {
     }
     fn capture(
         &mut self,
-        music: bool,
+        slot: Slot,
         name: Option<String>,
         options: Arc<AtomicU8>,
         audio: mpsc::Sender<Frame>,
     ) -> Result<Value> {
-        let index = usize::from(music);
+        let index = slot as usize;
         let seq = self.generation[index] + 1;
         let input = if let Some(name) = name {
             let label = audio::input_name(&name)?;
-            if self.sources[1 - index]
-                .as_ref()
-                .is_some_and(|s| s.name == label)
+            if self
+                .sources
+                .iter()
+                .enumerate()
+                .any(|(i, input)| i != index && input.as_ref().is_some_and(|s| s.name == label))
             {
                 bail!("Этот вход уже передаётся в другом потоке");
             }
-            Some(audio::input(&name, music, seq, options, audio)?)
+            Some(audio::input(&name, slot, seq, options, audio)?)
         } else {
             None
         };
-        if music {
+        if slot == Slot::Party {
             self.token = if input.is_some() {
                 Some(random_code()?)
             } else {
@@ -202,15 +234,35 @@ impl Call {
         }
         self.generation[index] = seq;
         self.sources[index] = input;
-        self.state.publish(None, self.token.clone());
+        Ok(self.publish())
+    }
+    fn stop_screen(&mut self) {
+        self.screen = None;
+        self.sources[2] = None;
+        self.generation[2] += 1;
+    }
+    fn publish(&mut self) -> Value {
+        let token = self
+            .screen
+            .as_ref()
+            .filter(|s| s.ready)
+            .map(|s| s.token.clone());
+        self.state.publish(token.clone(), self.token.clone());
         let mut active = vec![];
         if self.sources[0].is_some() {
             active.push("mic");
         }
-        if self.sources[1].is_some() {
+        if self.token.is_some() {
             active.push("music");
         }
-        Ok(json!({"type":"active","streams":{"music":self.token},"active":active}))
+        if token.is_some() {
+            active.push("screen");
+            if self.sources[2].is_some() || cfg!(test) && self.token.is_some() {
+                active.push("system");
+            }
+        }
+        let surface = self.screen.as_ref().map(|s| s.surface);
+        json!({"type":"active","surface":surface,"streams":{"music":self.token,"screen":token},"active":active})
     }
 }
 
@@ -219,6 +271,7 @@ async fn run(
     processing: u8,
     mut commands: mpsc::Receiver<Command>,
     events: &async_channel::Sender<Event>,
+    pictures: video::Sink,
 ) -> Result<()> {
     let url = protocol::endpoint(&join.endpoint)?;
     let local = url.scheme() == "ws";
@@ -240,13 +293,16 @@ async fn run(
     };
     let (rtc_tx, mut rtc) = mpsc::channel(512);
     let (audio_tx, mut audio) = mpsc::channel(8);
+    let (video_tx, mut packets) = mpsc::channel(3);
     let mut call = Call {
+        pictures,
+        screen: None,
         state: CallState::default(),
         members: Vec::new(),
         peers: HashMap::new(),
         watching: Vec::new(),
-        sources: [None, None],
-        generation: [0, 0],
+        sources: [None, None, None],
+        generation: [0, 0, 0],
         token: None,
         mixer: Mixer::default(),
         output: None,
@@ -274,24 +330,37 @@ async fn run(
                 #[cfg(test)]
                 Some(Command::SendTestTone)=>{
                     let token=random_code()?;
-                    call.state.publish(None,Some(token.clone()));
-                    send!(json!({"type":"active","streams":{"music":token},"active":["music"]}));
-                    tokio::spawn(interop::tone(audio_tx.clone()));
+                    call.token=Some(token);send!(call.publish());
+                    tokio::spawn(interop::tone(audio_tx.clone(),Slot::Party,0));
                 }
                 Some(Command::Processing(mode))=>options.store(mode,Ordering::Relaxed),
                 _ if !handshake.joined=>continue,
                 Some(Command::Chat(body))=>{send!(json!({"type":"chat","body":body}));}
                 Some(Command::Input{music,device})=>{
-                    match call.capture(music,device,options.clone(),audio_tx.clone()){
+                    match call.capture(if music{Slot::Party}else{Slot::Mic},device,options.clone(),audio_tx.clone()){
                         Ok(p)=>{send!(p);emit!(call.status());}
                         Err(e)=>emit!(Event::Notice(e.to_string()))
                     }
                 }
-                Some(Command::Listen(id,token))=>{
-                    if !cfg!(test) && call.output.is_none(){
-                        match call.mixer.open(){Ok(stream)=>call.output=Some(stream),Err(e)=>{emit!(Event::Notice(e.to_string()));continue}}
+                Some(Command::Share(source))=>{
+                    if let Some(share)=source{
+                        if let Err(e)=call.capture(Slot::System,share.audio.clone(),options.clone(),audio_tx.clone()){
+                            emit!(Event::Notice(e.to_string()));continue
+                        }
+                        match Broadcast::start(share,video_tx.clone()){
+                            Ok(s)=>call.screen=Some(s),
+                            Err(e)=>{call.stop_screen();send!(call.publish());emit!(call.status());emit!(Event::Notice(e.to_string()));continue}
+                        }
+                    }else{call.stop_screen();}
+                    send!(call.publish());emit!(call.status());
+                }
+                Some(cmd @ (Command::Watch(..)|Command::Listen(..)))=>{
+                    let (id,token,slot)=match cmd{Command::Watch(id,t)=>(id,t,"screen"),Command::Listen(id,t)=>(id,t,"music"),_=>unreachable!()};
+                    let need_audio=slot=="music"||call.members.iter().any(|m|m.id==id&&m.live("system"));
+                    if need_audio && !cfg!(test) && call.output.is_none(){
+                        match call.mixer.open(){Ok(stream)=>call.output=Some(stream),Err(e)=>{emit!(Event::Notice(e.to_string()));if slot=="music"{continue}}}
                     }
-                    let selection:Value=serde_json::from_str(&call.state.select(&id,"music",&token))?;
+                    let selection:Value=serde_json::from_str(&call.state.select(&id,slot,&token))?;
                     call.watching=serde_json::from_value(selection["watching"].clone())?;
                     call.link(&id).await?;
                     call.gates();
@@ -302,11 +371,24 @@ async fn run(
                     emit!(call.status());
                 }
             },
+            Some((token,packet))=packets.recv()=>{
+                let Some(screen)=call.screen.as_mut().filter(|s|s.token==token) else{continue};
+                match packet{
+                    Packet::Ready=>{screen.ready=true;
+                        #[cfg(test)] if call.token.is_some(){tokio::spawn(interop::tone(audio_tx.clone(),Slot::System,call.generation[2]));}
+                        send!(call.publish());emit!(call.status());}
+                    Packet::End(reason)=>{call.stop_screen();send!(call.publish());emit!(call.status());emit!(Event::Notice(format!("Показ остановлен · {reason}")));}
+                    Packet::Encoded(bytes,duration)=>{
+                        let sample=webrtc::media::Sample{data:bytes.into(),duration,..Default::default()};
+                        for (id,peer) in &call.peers{if call.state.mask(id)&1!=0{let _=peer.video(&sample).await;}}
+                    }
+                }
+            }
             Some(packet)=rtc.recv()=>{send!(packet);}
             Some(frame)=audio.recv()=>{
-                if call.generation[usize::from(frame.music)]!=frame.generation{continue;}
+                if call.generation[frame.slot as usize]!=frame.generation{continue;}
                 for (id,peer) in &call.peers{
-                    if !frame.music || call.state.mask(id)&2!=0 {let _=peer.send(&frame).await;}
+                    if frame.slot.sends_to(call.state.mask(id)) {let _=peer.send(&frame).await;}
                 }
             },
             msg=socket.next()=>{
@@ -340,8 +422,9 @@ async fn run(
                             emit!(Event::Chat{author:author.name.clone(),body:p["body"].as_str().unwrap_or_default().into()});
                         }
                     }
-                    "subscribe" if p["slot"]=="music" && call.state.subscribe(from,"music",p["token"].as_str().unwrap_or_default(),p["enabled"]==true)=>{
+                    "subscribe" if call.state.subscribe(from,p["slot"].as_str().unwrap_or_default(),p["token"].as_str().unwrap_or_default(),p["enabled"]==true)=>{
                         call.link(from).await?;
+                        if p["slot"]=="screen" && let Some(s)=&call.screen{s.viewers(call.state.count("screen"));}
                         emit!(call.status());
                     }
                     "rtc" if call.state.knows(from)=>{
@@ -370,7 +453,7 @@ async fn run(
 #[cfg(test)]
 mod interop {
     use super::*;
-    pub(super) async fn tone(audio: mpsc::Sender<Frame>) {
+    pub(super) async fn tone(audio: mpsc::Sender<Frame>, slot: Slot, generation: u64) {
         use opus::{Application, Channels, Encoder};
         let mut codec = Encoder::new(48000, Channels::Stereo, Application::LowDelay).unwrap();
         let data: Vec<_> = (0..480)
@@ -384,8 +467,8 @@ mod interop {
             let bytes = codec.encode_vec_float(&data, 1275).unwrap();
             if audio
                 .send(Frame {
-                    generation: 0,
-                    music: true,
+                    generation,
+                    slot,
                     bytes,
                 })
                 .await
@@ -414,7 +497,12 @@ mod interop {
             },
             0,
         );
-        let Event::Ready { code, .. } = native.events.recv().await.unwrap() else {
+        let Event::Ready {
+            code,
+            id: native_id,
+            ..
+        } = native.events.recv().await.unwrap()
+        else {
             panic!("Host failed")
         };
         let browser = tokio::task::spawn_blocking(move || {
@@ -425,7 +513,8 @@ mod interop {
                 .status()
                 .unwrap()
         });
-        timeout(Duration::from_secs(45), async {
+        timeout(Duration::from_secs(65), async {
+            let mut heard = false;
             while let Ok(event) = native.events.recv().await {
                 match event {
                     Event::Chat { body, .. } if body == "Проверка связи" => {
@@ -434,6 +523,34 @@ mod interop {
                             .send(Command::Chat("На связи".into()))
                             .await
                             .unwrap();
+                    }
+                    Event::Roster(members) if heard => {
+                        if let Some(m) = members
+                            .iter()
+                            .find(|m| m.id != native_id && m.live("screen"))
+                        {
+                            native
+                                .commands
+                                .send(Command::Watch(m.id.clone(), m.streams["screen"].clone()))
+                                .await
+                                .unwrap();
+                            let frame = timeout(Duration::from_secs(12), native.pictures.recv())
+                                .await
+                                .unwrap()
+                                .unwrap();
+                            assert_eq!(frame.bgra.dimensions(), (320, 180));
+                            let [blue, green, red, _] = frame.bgra.get_pixel(100, 100).0;
+                            assert!(
+                                green > 130 && red < 80 && blue < 100,
+                                "Unexpected pixel {red} {green} {blue}"
+                            );
+                            native
+                                .commands
+                                .send(Command::Chat("Получен H264".into()))
+                                .await
+                                .unwrap();
+                            return;
+                        }
                     }
                     Event::Roster(members) if members.iter().any(|m| m.live("mic")) => {
                         for _ in 0..180 {
@@ -447,10 +564,21 @@ mod interop {
                                     .await
                                     .unwrap();
                                 native.commands.send(Command::SendTestTone).await.unwrap();
-                                return;
+                                native
+                                    .commands
+                                    .send(Command::Share(Some(Share {
+                                        source: video::Source::Pattern,
+                                        audio: None,
+                                        height: 720,
+                                        fps: 30,
+                                    })))
+                                    .await
+                                    .unwrap();
+                                heard = true;
+                                break;
                             }
                         }
-                        panic!("No audible Opus received by the Rust client")
+                        assert!(heard, "No audible Opus received by the Rust client")
                     }
                     Event::Notice(e) | Event::Closed(e) => panic!("{e}"),
                     _ => {}

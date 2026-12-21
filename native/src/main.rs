@@ -85,6 +85,7 @@ fn preview(dir: &std::path::Path) -> anyhow::Result<()> {
         ("home", 1160., 720.),
         ("settings", 880., 590.),
         ("call", 930., 640.),
+        ("screen", 880., 590.),
     ] {
         let win = test.open_window(size(px(width), px(height)), |w, cx| {
             let view = cx.new(|cx| ui::Party::preview(name, w, cx));

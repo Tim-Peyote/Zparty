@@ -1,4 +1,5 @@
-use crate::audio::{Frame, Mixer};
+use crate::audio::{Frame, Mixer, Slot};
+use crate::video;
 use anyhow::{Result, ensure};
 use serde_json::{Value, json};
 use std::{
@@ -32,6 +33,9 @@ pub struct Peer {
     pc: Arc<RTCPeerConnection>,
     mic: Arc<TrackLocalStaticSample>,
     music: Arc<TrackLocalStaticSample>,
+    system: Arc<TrackLocalStaticSample>,
+    screen: Arc<TrackLocalStaticSample>,
+    pub selection: video::Selection,
     pending: Vec<RTCIceCandidateInit>,
     pub listen: Arc<AtomicU8>,
     offerer: bool,
@@ -56,6 +60,7 @@ impl Peer {
         events: mpsc::Sender<Value>,
         mixer: Mixer,
         local: bool,
+        pictures: video::Sink,
     ) -> Result<Self> {
         let mut engine = MediaEngine::default();
         engine.register_default_codecs()?;
@@ -86,13 +91,31 @@ impl Peer {
         }));
         let listen = Arc::new(AtomicU8::new(0));
         let gate = listen.clone();
+        let selection = video::Selection::default();
+        let screen_key = selection.clone();
+        let connection = Arc::downgrade(&pc);
         pc.on_track(Box::new(move |track, _, tx| {
+            let picture_tx = pictures.clone();
+            let connection = connection.clone();
+            let key = screen_key.clone();
             let mixer = mixer.clone();
             let gate = gate.clone();
-            Box::pin(async move {
+            // webrtc-rs serializes callbacks on this peer. Release the callback
+            // immediately so the first live input cannot block all other tracks.
+            tokio::spawn(async move {
                 let Some(mid) = tx.mid().and_then(|id| id.parse::<u8>().ok()) else {
                     return;
                 };
+                if mid == 3
+                    && track
+                        .codec()
+                        .capability
+                        .mime_type
+                        .eq_ignore_ascii_case("video/H264")
+                {
+                    video::receive(track, key, picture_tx, connection).await;
+                    return;
+                }
                 if !matches!(mid, 0 | 1 | 4)
                     || !track
                         .codec()
@@ -140,29 +163,62 @@ impl Peer {
                         }
                     }
                 }
-            })
+            });
+            Box::pin(async {})
         }));
         let mic = audio_track("mic");
         let music = audio_track("music");
+        let system = audio_track("system");
+        let codec = webrtc::rtp_transceiver::rtp_codec::RTCRtpCodecParameters {
+            capability: RTCRtpCodecCapability {
+                mime_type: "video/H264".into(),
+                clock_rate: 90000,
+                sdp_fmtp_line:
+                    "level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42e01f".into(),
+                rtcp_feedback: vec![
+                    webrtc::rtp_transceiver::RTCPFeedback {
+                        typ: "nack".into(),
+                        parameter: String::new(),
+                    },
+                    webrtc::rtp_transceiver::RTCPFeedback {
+                        typ: "nack".into(),
+                        parameter: "pli".into(),
+                    },
+                ],
+                ..Default::default()
+            },
+            // As answerer, let the media engine use the H.264 payload type from the offer.
+            payload_type: if offerer { 125 } else { 0 },
+            ..Default::default()
+        };
+        let screen = Arc::new(TrackLocalStaticSample::new(
+            codec.capability.clone(),
+            "screen".into(),
+            "screen".into(),
+        ));
         // All clients negotiate the same five m-lines. A silent track never emits RTP.
         for slot in 0..5 {
             let tr = match slot {
                 0 => pc.add_transceiver_from_track(mic.clone(), None).await?,
                 1 => pc.add_transceiver_from_track(music.clone(), None).await?,
-                2 | 3 => {
+                3 => pc.add_transceiver_from_track(screen.clone(), None).await?,
+                2 => {
                     pc.add_transceiver_from_kind(RTPCodecType::Video, None)
                         .await?
                 }
-                _ => {
-                    pc.add_transceiver_from_kind(RTPCodecType::Audio, None)
-                        .await?
-                }
+                _ => pc.add_transceiver_from_track(system.clone(), None).await?,
             };
+            if slot == 3 {
+                tr.set_codec_preferences(vec![codec.clone()]).await?;
+            }
             let sender = tr.sender().await;
             tokio::spawn(async move { while sender.read_rtcp().await.is_ok() {} });
         }
         Ok(Self {
             pc,
+            screen,
+            system,
+            selection,
             mic,
             music,
             listen,
@@ -216,13 +272,21 @@ impl Peer {
         Ok(None)
     }
     pub async fn send(&self, frame: &Frame) -> Result<()> {
-        let tx = if frame.music { &self.music } else { &self.mic };
+        let tx = match frame.slot {
+            Slot::Mic => &self.mic,
+            Slot::Party => &self.music,
+            Slot::System => &self.system,
+        };
         tx.write_sample(&Sample {
             data: frame.bytes.clone().into(),
             duration: Duration::from_millis(10),
             ..Default::default()
         })
         .await?;
+        Ok(())
+    }
+    pub async fn video(&self, sample: &Sample) -> Result<()> {
+        self.screen.write_sample(sample).await?;
         Ok(())
     }
     pub async fn close(&self) {
@@ -239,12 +303,26 @@ mod tests {
         let (a_tx, mut a_rx) = mpsc::channel(128);
         let (b_tx, mut b_rx) = mpsc::channel(128);
         let output = Mixer::default();
-        let mut a = Peer::new("b", true, a_tx, Mixer::default(), true)
-            .await
-            .unwrap();
-        let mut b = Peer::new("a", false, b_tx, output.clone(), true)
-            .await
-            .unwrap();
+        let mut a = Peer::new(
+            "b",
+            true,
+            a_tx,
+            Mixer::default(),
+            true,
+            async_channel::bounded(1).0,
+        )
+        .await
+        .unwrap();
+        let mut b = Peer::new(
+            "a",
+            false,
+            b_tx,
+            output.clone(),
+            true,
+            async_channel::bounded(1).0,
+        )
+        .await
+        .unwrap();
         let offer = a.offer().await.unwrap();
         let answer = b.signal(&offer).await.unwrap().unwrap();
         a.signal(&answer).await.unwrap();
@@ -261,7 +339,7 @@ mod tests {
                     Some(m)=b_rx.recv()=>{a.signal(&m["signal"]).await.unwrap();}
                     _=clock.tick()=>{
                         if a.pc.connection_state()!=webrtc::peer_connection::peer_connection_state::RTCPeerConnectionState::Connected{continue}
-                        let frame=Frame{generation:0,music:true,bytes:encoder.encode_vec_float(&tone,1275).unwrap()};
+                        let frame=Frame{generation:0,slot:Slot::Party,bytes:encoder.encode_vec_float(&tone,1275).unwrap()};
                         a.send(&frame).await.unwrap();
                         samples+=1;
                         if samples==24{

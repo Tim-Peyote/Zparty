@@ -7,6 +7,7 @@ use zparty_native::{
     inputs,
     protocol::{self, Join},
     session::{self, Command, Event as Notice, Member},
+    video::{self, Share, Source},
 };
 use zparty_room::directory::{self, Channel};
 
@@ -27,6 +28,7 @@ enum Panel {
     Create,
     Settings,
     Party,
+    Screen,
 }
 #[derive(Clone)]
 enum Action {
@@ -39,6 +41,12 @@ enum Action {
     Copy,
     Mic,
     StopMusic,
+    Watch(String, String),
+    Share(Option<Source>),
+    Height(u32),
+    Rate(u32),
+    System(Option<String>),
+    Chat,
     Play(String),
     Listen(String, String),
     Send,
@@ -125,6 +133,14 @@ pub struct Party {
     panel: Panel,
     selected: String,
     devices: Vec<String>,
+    screens: Vec<(Source, String)>,
+    system: Option<String>,
+    height: u32,
+    fps: u32,
+    sharing: bool,
+    viewers: usize,
+    video: Option<(String, std::sync::Arc<RenderImage>)>,
+    chat: bool,
     tx: Option<Sender<Command>>,
     generation: u64,
     code: String,
@@ -175,6 +191,14 @@ impl Party {
             panel: Panel::Home,
             selected: "Общая".into(),
             devices: vec![],
+            screens: vec![],
+            system: None,
+            height: 1080,
+            fps: 30,
+            sharing: false,
+            viewers: 0,
+            video: None,
+            chat: w.viewport_size().width >= px(1010.),
             tx: None,
             generation: 0,
             code: String::new(),
@@ -216,6 +240,9 @@ impl Party {
         self.music = false;
         self.watching.clear();
         self.audience = 0;
+        self.sharing = false;
+        self.viewers = 0;
+        self.screens.clear();
     }
     fn receive(&mut self, event: Notice) {
         match event {
@@ -237,11 +264,15 @@ impl Party {
                 mic,
                 music,
                 audience,
+                sharing,
+                viewers,
                 watching,
             } => {
                 self.mic = mic;
                 self.music = music;
                 self.audience = audience;
+                self.sharing = sharing;
+                self.viewers = viewers;
                 self.watching = watching;
             }
             Notice::Notice(s) => self.notice = s,
@@ -308,19 +339,53 @@ impl Party {
         self.generation += 1;
         let generation = self.generation;
         self.panel = Panel::Home;
+        let pictures = connection.pictures;
+        cx.spawn(async move |this, cx| {
+            while let Ok(frame) = pictures.recv().await {
+                if !this
+                    .update(cx, |view, cx| {
+                        if view.generation != generation {
+                            return false;
+                        }
+                        if view.watching.contains(&frame.key) {
+                            let image =
+                                std::sync::Arc::new(RenderImage::new(vec![image::Frame::new(
+                                    frame.bgra,
+                                )]));
+                            if let Some((_, old)) = view.video.replace((frame.key, image)) {
+                                cx.drop_image(old, None);
+                            }
+                            cx.notify();
+                        }
+                        true
+                    })
+                    .unwrap_or(false)
+                {
+                    break;
+                }
+            }
+        })
+        .detach();
         cx.spawn(async move |this, cx| {
             while let Ok(event) = connection.events.recv().await {
-                if this
+                if !this
                     .update(cx, |view, cx| {
                         if view.generation != generation {
                             return false;
                         }
                         view.receive(event);
+                        if view
+                            .video
+                            .as_ref()
+                            .is_some_and(|(key, _)| !view.watching.contains(key))
+                            && let Some((_, old)) = view.video.take()
+                        {
+                            cx.drop_image(old, None);
+                        }
                         cx.notify();
                         true
                     })
                     .unwrap_or(false)
-                    == false
                 {
                     break;
                 }
@@ -339,6 +404,31 @@ impl Party {
                     self.panel = panel;
                     if matches!(panel, Panel::Party | Panel::Settings) {
                         self.devices = inputs();
+                    }
+                    if panel == Panel::Screen {
+                        self.system = None;
+                        self.devices = inputs();
+                        self.screens.clear();
+                        let generation = self.generation;
+                        let list = cx.background_executor().spawn(async { video::sources() });
+                        cx.spawn(async move |this, cx| {
+                            let result = list.await;
+                            let _ = this.update(cx, |view, cx| {
+                                if view.panel != Panel::Screen || view.generation != generation {
+                                    return;
+                                }
+                                match result {
+                                    Ok(list) if !list.is_empty() => view.screens = list,
+                                    _ => {
+                                        view.notice =
+                                            "Нет источников. Проверьте разрешение на запись экрана."
+                                                .into()
+                                    }
+                                }
+                                cx.notify();
+                            });
+                        })
+                        .detach();
                     }
                     if panel == Panel::Settings {
                         let value = self.prefs.server.clone();
@@ -366,6 +456,9 @@ impl Party {
             }
             Action::Leave => {
                 self.reset();
+                if let Some((_, img)) = self.video.take() {
+                    cx.drop_image(img, Some(w));
+                }
                 self.message.update(cx, |v, cx| v.set_value("", w, cx));
             }
             Action::Submit => {
@@ -390,6 +483,21 @@ impl Party {
                     music: true,
                     device: Some(device),
                 });
+                self.panel = Panel::Home;
+            }
+            Action::Watch(id, t) => self.send(Command::Watch(id, t)),
+            Action::Height(h) => self.height = h,
+            Action::Rate(f) => self.fps = f,
+            Action::System(d) => self.system = d,
+            Action::Chat => self.chat = !self.chat,
+            Action::Share(source) => {
+                self.send(Command::Share(source.map(|source| Share {
+                    source,
+                    audio: self.system.clone(),
+                    height: self.height,
+                    fps: self.fps,
+                })));
+                self.screens.clear();
                 self.panel = Panel::Home;
             }
             Action::Listen(id, token) => self.send(Command::Listen(id, token)),
@@ -588,6 +696,7 @@ impl Party {
             Panel::Create => ("Новый канал".to_owned(), "Создать и войти"),
             Panel::Settings => ("Настройки".to_owned(), "Готово"),
             Panel::Party => ("Пати".to_owned(), ""),
+            Panel::Screen => ("Трансляция".to_owned(), ""),
             Panel::Home => (self.selected.clone(), "Подключиться"),
         };
         let mut content = col()
@@ -701,6 +810,91 @@ impl Party {
                     .child(label("Сервер для следующих подключений"))
                     .child(Input::new(&self.server));
             }
+            Panel::Screen => {
+                content =
+                    content
+                        .child(label("Максимальное разрешение"))
+                        .child(row().gap_1().children(
+                            [480, 720, 1080, 1440, 2160].into_iter().map(|h| {
+                                self.button(
+                                    format!("res-{h}"),
+                                    "",
+                                    &format!("{h}p"),
+                                    if self.height == h { GREEN } else { FG },
+                                    Action::Height(h),
+                                    cx,
+                                )
+                                .flex_1()
+                                .px_1()
+                            }),
+                        ))
+                        .child(row().gap_1().children([30, 60].into_iter().map(|f| {
+                            self.button(
+                                format!("fps-{f}"),
+                                "",
+                                &format!("{f} FPS"),
+                                if self.fps == f { GREEN } else { FG },
+                                Action::Rate(f),
+                                cx,
+                            )
+                            .flex_1()
+                        })))
+                        .child(label("Звук трансляции · вход или Loopback"))
+                        .child(
+                            col()
+                                .id("sound")
+                                .max_h(px(80.))
+                                .overflow_y_scroll()
+                                .gap_1()
+                                .children(
+                                    std::iter::once(None)
+                                        .chain(self.devices.iter().cloned().map(Some))
+                                        .enumerate()
+                                        .map(|(i, d)| {
+                                            let selected = d == self.system;
+                                            self.button(
+                                                format!("system-{i}"),
+                                                if selected { "check" } else { "audio-lines" },
+                                                d.as_deref().unwrap_or("Без звука"),
+                                                if selected { GREEN } else { FG },
+                                                Action::System(d.clone()),
+                                                cx,
+                                            )
+                                            .justify_start()
+                                            .w_full()
+                                        }),
+                                ),
+                        )
+                        .child(label("Выберите экран или окно для начала показа"))
+                        .when(self.screens.is_empty() && self.notice.is_empty(), |el| {
+                            el.child(label("Поиск источников…"))
+                        })
+                        .child(
+                            col()
+                                .id("sources")
+                                .max_h(px(150.))
+                                .overflow_y_scroll()
+                                .gap_1()
+                                .children(self.screens.iter().enumerate().map(
+                                    |(i, (source, name))| {
+                                        self.button(
+                                            format!("source-{i}"),
+                                            if matches!(source, Source::Monitor(_)) {
+                                                "monitor"
+                                            } else {
+                                                "app-window"
+                                            },
+                                            name,
+                                            FG,
+                                            Action::Share(Some(source.clone())),
+                                            cx,
+                                        )
+                                        .justify_start()
+                                        .w_full()
+                                    },
+                                )),
+                        );
+            }
             Panel::Party => {
                 content = content
                     .child(label(
@@ -769,7 +963,7 @@ impl Party {
             )
         })
     }
-    fn stage(&self, cx: &Context<Self>) -> Div {
+    fn stage(&self, compact: bool, cx: &Context<Self>) -> Div {
         let people = self.members.iter().map(|m| {
             let mine = m.id == self.me;
             let name = if mine {
@@ -785,19 +979,47 @@ impl Party {
                 .px_4()
                 .py_3()
                 .gap_3()
-                .child(avatar(&m.name, 44., mine))
+                .when(m.streams.len() < 2, |el| {
+                    el.child(avatar(&m.name, 40., mine))
+                })
                 .child(
                     col()
                         .flex_1()
                         .min_w_0()
                         .gap_1()
                         .child(title(name).truncate())
-                        .child(label(if mic {
-                            "Микрофон включён"
-                        } else {
-                            "Микрофон выключен"
-                        })),
+                        .when(m.streams.len() < 2, |el| {
+                            el.child(label(if mic {
+                                "Микрофон включён"
+                            } else {
+                                "Микрофон выключен"
+                            }))
+                        }),
                 )
+                .when_some(m.streams.get("screen"), |el, token| {
+                    let active = self.watching.contains(&format!("{}:screen:{token}", m.id));
+                    if mine {
+                        el.child(
+                            label(format!("В эфире · {}", self.viewers)).text_color(rgb(GREEN)),
+                        )
+                    } else {
+                        el.child(
+                            self.button(
+                                format!("watch-{}", m.id),
+                                "monitor",
+                                if active {
+                                    "Закрыть"
+                                } else {
+                                    "Смотреть"
+                                },
+                                GREEN,
+                                Action::Watch(m.id.clone(), token.clone()),
+                                cx,
+                            )
+                            .px_2(),
+                        )
+                    }
+                })
                 .when_some(m.streams.get("music"), |el, token| {
                     let active = self.watching.contains(&format!("{}:music:{token}", m.id));
                     if mine {
@@ -837,9 +1059,27 @@ impl Party {
                     .h_full()
                     .p_4()
                     .gap_3()
+                    .when_some(self.video.as_ref(), |el, (_, image)| {
+                        el.child(
+                            div()
+                                .w_full()
+                                .flex_1()
+                                .min_h_0()
+                                .bg(rgb(0x08090a))
+                                .rounded_lg()
+                                .overflow_hidden()
+                                .child(img(image.clone()).size_full()),
+                        )
+                    })
+                    .when(
+                        self.video.is_none()
+                            && self.watching.iter().any(|k| k.contains(":screen:")),
+                        |el| el.child(label("Ожидание видео…")),
+                    )
                     .child(
                         col()
                             .id("participants")
+                            .when(self.video.is_some(), |el| el.max_h(px(155.)))
                             .overflow_y_scroll()
                             .flex_1()
                             .min_h_0()
@@ -847,85 +1087,133 @@ impl Party {
                             .children(people),
                     )
                     .child(
-                        row()
-                            .justify_center()
-                            .child(self.button(
-                                "mute",
-                                if self.mic { "mic" } else { "mic-off" },
-                                if self.mic {
-                                    "Выключить"
-                                } else {
-                                    "Микрофон"
+                        row().gap_1().flex_wrap().justify_center().children(
+                            [
+                                (
+                                    "mute",
+                                    if self.mic { "mic" } else { "mic-off" },
+                                    if self.mic {
+                                        "Выключить микрофон"
+                                    } else {
+                                        "Включить микрофон"
+                                    },
+                                    "Микрофон",
+                                    if self.mic { GREEN } else { FG },
+                                    Action::Mic,
+                                ),
+                                (
+                                    "screen",
+                                    "monitor",
+                                    if self.sharing {
+                                        "Завершить показ"
+                                    } else {
+                                        "Показать экран или окно"
+                                    },
+                                    if self.sharing {
+                                        "Стоп"
+                                    } else {
+                                        "Экран"
+                                    },
+                                    if self.sharing { GREEN } else { FG },
+                                    if self.sharing {
+                                        Action::Share(None)
+                                    } else {
+                                        Action::Open(Panel::Screen)
+                                    },
+                                ),
+                                (
+                                    "party",
+                                    "audio-lines",
+                                    if self.music {
+                                        "Остановить звук Пати"
+                                    } else {
+                                        "Передать стереозвук"
+                                    },
+                                    "Пати",
+                                    if self.music { GREEN } else { FG },
+                                    if self.music {
+                                        Action::StopMusic
+                                    } else {
+                                        Action::Open(Panel::Party)
+                                    },
+                                ),
+                                (
+                                    "leave",
+                                    "phone-off",
+                                    "Выйти из комнаты",
+                                    "Выйти",
+                                    RED,
+                                    Action::Leave,
+                                ),
+                            ]
+                            .into_iter()
+                            .map(
+                                |(id, icon, hint, label, color, action)| {
+                                    self.button(
+                                        id,
+                                        icon,
+                                        if compact { "" } else { label },
+                                        color,
+                                        action,
+                                        cx,
+                                    )
+                                    .when(compact, |el| el.w(px(49.)))
+                                    .tooltip(move |w, cx| {
+                                        gpui_component::tooltip::Tooltip::new(hint).build(w, cx)
+                                    })
                                 },
-                                if self.mic { GREEN } else { FG },
-                                Action::Mic,
-                                cx,
-                            ))
-                            .child(self.button(
-                                "party",
-                                "audio-lines",
-                                if self.music {
-                                    "Завершить эфир"
-                                } else {
-                                    "Пати"
-                                },
-                                if self.music { GREEN } else { FG },
-                                if self.music {
-                                    Action::StopMusic
-                                } else {
-                                    Action::Open(Panel::Party)
-                                },
-                                cx,
-                            ))
-                            .child(self.button(
-                                "leave",
-                                "phone-off",
-                                "Выйти",
-                                RED,
-                                Action::Leave,
-                                cx,
-                            )),
-                    ),
-            )
-            .child(
-                col()
-                    .flex_none()
-                    .w(px(284.))
-                    .h_full()
-                    .border_l_1()
-                    .border_color(rgb(LINE))
-                    .p_4()
-                    .gap_3()
-                    .child(
-                        row()
-                            .child(icon("message-square", 17., DIM))
-                            .child(title("Чат")),
-                    )
-                    .child(
-                        col()
-                            .id("messages")
-                            .track_scroll(&self.history)
-                            .flex_1()
-                            .min_h_0()
-                            .overflow_y_scroll()
-                            .gap_3()
-                            .children(self.messages.iter().map(|(author, body)| {
-                                col()
-                                    .flex_none()
-                                    .gap_1()
-                                    .child(label(author.clone()).text_color(rgb(GREEN)))
-                                    .child(body.clone())
-                            })),
-                    )
-                    .child(
-                        row()
-                            .child(div().flex_1().min_w_0().child(Input::new(&self.message)))
-                            .child(
-                                self.button("send", "send-horizontal", "", FG, Action::Send, cx)
-                                    .px_2(),
                             ),
+                        ),
                     ),
             )
+            .when(self.chat, |el| {
+                el.child(
+                    col()
+                        .flex_none()
+                        .w(px(284.))
+                        .h_full()
+                        .border_l_1()
+                        .border_color(rgb(LINE))
+                        .p_4()
+                        .gap_3()
+                        .child(
+                            row()
+                                .child(icon("message-square", 17., DIM))
+                                .child(title("Чат")),
+                        )
+                        .child(
+                            col()
+                                .id("messages")
+                                .track_scroll(&self.history)
+                                .flex_1()
+                                .min_h_0()
+                                .overflow_y_scroll()
+                                .gap_3()
+                                .children(self.messages.iter().map(|(author, body)| {
+                                    col()
+                                        .flex_none()
+                                        .gap_1()
+                                        .child(label(author.clone()).text_color(rgb(GREEN)))
+                                        .child(body.clone())
+                                })),
+                        )
+                        .child(
+                            row()
+                                .child(div().flex_1().min_w_0().child(Input::new(&self.message)))
+                                .child(
+                                    self.button(
+                                        "send",
+                                        "send-horizontal",
+                                        "",
+                                        FG,
+                                        Action::Send,
+                                        cx,
+                                    )
+                                    .px_2(),
+                                ),
+                        ),
+                )
+            })
     }
 }
 fn avatar(name: &str, size: f32, mine: bool) -> Div {
@@ -948,7 +1236,7 @@ fn avatar(name: &str, size: f32, mine: bool) -> Div {
         )
 }
 impl Render for Party {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let live = !self.code.is_empty();
         let top = if live {
             self.room.clone()
@@ -983,6 +1271,14 @@ impl Render for Party {
                             })
                             .when(live, |el| {
                                 el.child(self.button(
+                                    "chat",
+                                    "message-square",
+                                    "Чат",
+                                    if self.chat { GREEN } else { FG },
+                                    Action::Chat,
+                                    cx,
+                                ))
+                                .child(self.button(
                                     "copy",
                                     "copy",
                                     "Скопировать код",
@@ -1017,7 +1313,10 @@ impl Render for Party {
                             .items_center()
                             .map(|el| {
                                 if live && self.panel == Panel::Home {
-                                    el.child(self.stage(cx))
+                                    el.child(self.stage(
+                                        self.chat && window.viewport_size().width < px(1060.),
+                                        cx,
+                                    ))
                                 } else {
                                     el.child(self.form(cx))
                                 }
@@ -1040,7 +1339,16 @@ impl Party {
             view.panel = Panel::Settings;
             view.devices = vec!["USB Audio".into(), "Loopback 1–2".into()];
         }
+        if page == "screen" {
+            view.panel = Panel::Screen;
+            view.devices = vec!["Loopback 1–2".into(), "USB Audio".into()];
+            view.screens = vec![
+                (Source::Monitor(1), "Экран 1 · 3840 × 2160".into()),
+                (Source::Window(1, 1), "Logic Pro".into()),
+            ];
+        }
         if page == "call" {
+            view.chat = true;
             view.me = "1".into();
             view.room = "Общая".into();
             view.code = "demo".into();
@@ -1055,7 +1363,10 @@ impl Party {
                     id: "2".into(),
                     name: "Маша".into(),
                     active: vec!["mic".into(), "music".into()],
-                    streams: std::collections::HashMap::from([("music".into(), "tone".into())]),
+                    streams: std::collections::HashMap::from([
+                        ("music".into(), "tone".into()),
+                        ("screen".into(), "video".into()),
+                    ]),
                 },
             ];
             view.messages.push(("Маша".into(), "Слышно гитару?".into()));

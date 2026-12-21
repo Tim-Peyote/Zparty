@@ -119,9 +119,24 @@ fn device(name: &str) -> Result<cpal::Device> {
     }
     .context("Нет доступа к аудиовходу")
 }
+#[derive(Copy, Clone, PartialEq, Eq)]
+pub enum Slot {
+    Mic,
+    Party,
+    System,
+}
+impl Slot {
+    pub fn sends_to(self, mask: u8) -> bool {
+        match self {
+            Self::Mic => true,
+            Self::Party => mask & 2 != 0,
+            Self::System => mask & 1 != 0,
+        }
+    }
+}
 pub struct Frame {
     pub generation: u64,
-    pub music: bool,
+    pub slot: Slot,
     pub bytes: Vec<u8>,
 }
 pub struct Input {
@@ -130,11 +145,12 @@ pub struct Input {
 }
 pub fn input(
     name: &str,
-    music: bool,
+    slot: Slot,
     generation: u64,
     options: Arc<AtomicU8>,
     tx: mpsc::Sender<Frame>,
 ) -> Result<Input> {
+    let music = slot != Slot::Mic;
     let device = device(name)?;
     let (config, format) = config(&device, true)?;
     let channels = config.channels as usize;
@@ -192,34 +208,16 @@ pub fn input(
         _ => bail!("Формат входа не поддерживается"),
     };
     stream.play()?;
-    tokio::spawn(async move {
-        let mut denoise = (!music).then(nnnoiseless::DenoiseState::new);
-        let mut studio = Studio::new();
-        while let Some(mut pcm) = pending.recv().await {
-            let flags = options.load(Ordering::Relaxed);
-            if let Some(model) = &mut denoise {
-                let mic = &mut pcm[..480];
-                if flags & 3 != 0 {
-                    let mut clean = [0f32; 480];
-                    for x in mic.iter_mut() {
-                        *x *= 32768.;
-                    }
-                    model.process_frame(&mut clean, mic);
-                    let amount = [0., 0.65, 0.9, 1.][(flags & 3) as usize];
-                    for (x, y) in mic.iter_mut().zip(clean) {
-                        *x = (*x + amount * (y - *x)) / 32768.;
-                    }
-                }
-                if flags & 4 != 0 {
-                    for x in mic {
-                        *x = studio.run(*x as f64) as f32;
-                    }
-                }
+    tokio::task::spawn_blocking(move || {
+        let mut voice = (!music).then(Voice::default);
+        while let Some(mut pcm) = pending.blocking_recv() {
+            if let Some(voice) = &mut voice {
+                voice.process(&mut pcm[..480], options.load(Ordering::Relaxed));
             }
             if let Ok(bytes) = codec.encode_vec_float(&pcm[..if music { 960 } else { 480 }], 1275) {
                 let _ = tx.try_send(Frame {
                     generation,
-                    music,
+                    slot,
                     bytes,
                 });
             }
@@ -248,4 +246,71 @@ impl Mixer {
                 false
             })
     }
+}
+
+struct Voice {
+    model: Option<Box<nnnoiseless::DenoiseState<'static>>>,
+    delayed: [f32; 480],
+    studio: Studio,
+}
+impl Default for Voice {
+    fn default() -> Self {
+        Self {
+            model: None,
+            delayed: [0.; 480],
+            studio: Studio::new(),
+        }
+    }
+}
+impl Voice {
+    fn process(&mut self, mic: &mut [f32], flags: u8) {
+        if flags & 3 != 0 {
+            // RNNoise reconstructs the previous 10 ms block by overlap-add.
+            // Blending with the next block would introduce a comb filter.
+            let model = self
+                .model
+                .get_or_insert_with(nnnoiseless::DenoiseState::new);
+            let mut clean = [0f32; 480];
+            for x in mic.iter_mut() {
+                *x *= 32768.;
+            }
+            model.process_frame(&mut clean, mic);
+            let amount = [0., 0.65, 0.9, 1.][(flags & 3) as usize];
+            for ((x, y), dry) in mic.iter_mut().zip(clean).zip(&mut self.delayed) {
+                let prior = std::mem::replace(dry, *x);
+                *x = (prior + amount * (y - prior)) / 32768.;
+            }
+        } else if self.model.take().is_some() {
+            self.delayed.fill(0.);
+        }
+        if flags & 4 != 0 {
+            for x in mic {
+                *x = self.studio.run(*x as f64) as f32;
+            }
+        }
+    }
+}
+#[test]
+fn suppression_aligns_dry_audio_and_drops_history_on_bypass() {
+    let mut soft = Voice::default();
+    let mut wet = Voice::default();
+    let mut previous = [0.; 480];
+    for frame in 0..5 {
+        let mut raw = [0.; 480];
+        raw[frame * 23] = 0.5;
+        let mut a = raw;
+        let mut b = raw;
+        soft.process(&mut a, 1);
+        wet.process(&mut b, 3);
+        for i in 0..480 {
+            assert!((a[i] - (0.35 * previous[i] + 0.65 * b[i])).abs() < 1e-5);
+        }
+        previous = raw;
+    }
+    let mut bypass = [0.1; 480];
+    soft.process(&mut bypass, 0);
+    assert_eq!(bypass, [0.1; 480]);
+    let mut silence = [0.; 480];
+    soft.process(&mut silence, 1);
+    assert_eq!(silence, [0.; 480]);
 }

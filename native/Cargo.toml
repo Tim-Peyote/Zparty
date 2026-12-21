@@ -31,6 +31,9 @@ gpui = "=0.3.0"
 gpui_platform = { version = "=0.3.0", features = ["runtime_shaders","font-kit"] }
 gpui-component = "=1.1.0"
 directories = "6"
+openh264 = { version = "0.9.10", features = ["source"] }
+xcap = { version = "0.10.2", default-features = false }
+image = { version = "0.25", default-features = false }
 
 [profile.dev]
 debug = 0
