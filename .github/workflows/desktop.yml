@@ -15,9 +15,21 @@ jobs:
         with:
           node-version: 22
           cache: npm
+      - run: rustup update stable --no-self-update && rustup default stable && rustup target add wasm32-unknown-unknown
+      - run: cargo test --workspace --locked --manifest-path engine/Cargo.toml
       - run: npm ci
       - run: npx playwright install --with-deps chromium
       - run: npm test
+      - run: npm run test:server
+      - run: |
+          cargo build --locked --manifest-path engine/Cargo.toml --release -p zparty-server
+          cp engine/target/release/zparty-server .
+          tar -czf ZParty-server-linux-x64.tar.gz zparty-server dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ZParty-server-linux-x64
+          path: ZParty-server-linux-x64.tar.gz
+          if-no-files-found: error
   desktop:
     strategy:
       fail-fast: false
@@ -42,11 +54,13 @@ jobs:
         with:
           node-version: 22
           cache: npm
-      - run: rustup update stable --no-self-update && rustup default stable && rustup target add ${{ matrix.target }}
+      - run: rustup update stable --no-self-update && rustup default stable && rustup target add wasm32-unknown-unknown ${{ matrix.target }}
         shell: bash
       - run: npm ci
       - run: npm run dist -- --target ${{ matrix.target }} --bundles ${{ matrix.bundle }}
         env:
+          VITE_SIGNAL_URL: ${{ vars.VITE_SIGNAL_URL }}
+          VITE_PUBLIC_URL: ${{ vars.VITE_PUBLIC_URL }}
           VITE_GIPHY_API_KEY: ${{ secrets.VITE_GIPHY_API_KEY }}
       - if: matrix.target == 'aarch64-apple-darwin'
         run: cargo test --release --locked --target aarch64-apple-darwin --features tauri/custom-protocol --manifest-path src-tauri/Cargo.toml
@@ -75,7 +89,7 @@ jobs:
           merge-multiple: true
       - run: |
           cd installers
-          sha256sum *.exe *.dmg > SHA256SUMS.txt
-          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --prerelease --title "ZParty $GITHUB_REF_NAME" --notes "Альфа для тестирования. Нет подписи издателя и нотарификации Apple." *.exe *.dmg SHA256SUMS.txt
+          sha256sum *.exe *.dmg *.tar.gz > SHA256SUMS.txt
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --prerelease --title "ZParty $GITHUB_REF_NAME" --notes "Альфа для тестирования. Нет подписи издателя и нотарификации Apple." *.exe *.dmg *.tar.gz SHA256SUMS.txt
         env:
           GH_TOKEN: ${{ github.token }}

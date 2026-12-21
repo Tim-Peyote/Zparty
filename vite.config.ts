@@ -12,6 +12,6 @@ export default defineConfig({
   // Late Vite dependency discovery otherwise reloads a live dev call.
   optimizeDeps: { include: ['@sapphi-red/gtcrn-wasm'] },
   plugins: [react()],
-  server: { watch: { ignored: ['**/src-tauri/target/**', '**/release/**'] } },
+  server: { watch: { ignored: ['**/engine/target/**', '**/src-tauri/target/**', '**/release/**'] } },
   define: { __EMOJI_GROUPS__: JSON.stringify(emoji) },
 })

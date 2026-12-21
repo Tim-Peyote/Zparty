@@ -18,7 +18,8 @@ import { Choice, DeviceAccess, audioOptions, useDevices, systemDevice } from './
 import { VideoQuality } from './Screen'
 import { VoiceSettings } from './Voice'
 import { sounds, type Cue } from './feedback'
-import { audioSettings, cameraSettings, type Preferences } from './media'
+import { capture_device } from './generated/zparty_client'
+import { type Preferences } from './media'
 
 const pages = [
   ['voice', 'Голос и звук', Mic],
@@ -163,13 +164,9 @@ export function Settings({
     wait(true)
     report('')
     try {
-      const stream =
+      const stream: MediaStream =
         camera || music
-          ? await navigator.mediaDevices.getUserMedia(
-              camera
-                ? { video: cameraSettings(p.camera) }
-                : { audio: audioSettings(p.music, true, false) },
-            )
+          ? await capture_device(camera ? p.camera : p.music, camera)
           : await microphone(p, (text) => {
               if (request === version.current) report(text)
             })

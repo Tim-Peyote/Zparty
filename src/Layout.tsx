@@ -1,3 +1,4 @@
+import { fit_gallery } from './generated/zparty_client'
 import { useLayoutEffect, useRef } from 'react'
 import { LayoutGrid, PanelsTopLeft, Pin, PinOff } from 'lucide-react'
 
@@ -52,28 +53,7 @@ export function useTileMotion(target: string, layout: Layout, count: number) {
   useLayoutEffect(() => {
     const root = gallery.current
     if (!root || !count) return
-    function fit() {
-      if (!root) return
-      const w = root.clientWidth,
-        h = root.clientHeight
-      let columns = Math.max(
-        1,
-        Math.min(
-          count,
-          Math.floor(w / 148),
-          Math.round(Math.sqrt((count * w) / (Math.max(1, h) * 1.44))),
-        ),
-      )
-      if (count === 3 && w < 2.5 * h) columns = 2
-      const rows = Math.ceil(count / columns)
-      const gap = 8
-      root.style.setProperty('--tile-width', (w - gap * (columns - 1)) / columns - 0.1 + 'px')
-      root.style.setProperty(
-        '--tile-height',
-        Math.max(w < 500 ? 88 : 110, (h - gap * (rows - 1)) / rows - 0.1) + 'px',
-      )
-      root.style.setProperty('--frame', w + 'px')
-    }
+    const fit = () => fit_gallery(root, count)
     fit()
     const observer = new ResizeObserver(fit)
     observer.observe(root)

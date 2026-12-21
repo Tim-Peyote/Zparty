@@ -1,17 +1,22 @@
 {
   "name": "zparty",
   "productName": "ZParty",
-  "version": "0.1.0-alpha.11",
+  "version": "0.1.0-alpha.12",
   "description": "Голосовые комнаты, показ экрана и онлайн-репетиции",
   "author": "ZParty",
   "private": true,
   "scripts": {
     "dev": "vite --host 127.0.0.1",
     "build": "tsc --noEmit && vite build",
-    "start": "tauri dev",
+    "start": "node scripts/desktop.mjs dev",
     "test": "npm run build && node --test tests/*.test.mjs",
-    "dist": "tauri build",
-    "tauri": "tauri"
+    "dist": "node scripts/desktop.mjs build",
+    "tauri": "tauri",
+    "engine": "node scripts/engine.mjs",
+    "predev": "npm run engine",
+    "prebuild": "npm run engine",
+    "server": "cargo run --locked --manifest-path engine/Cargo.toml -p zparty-server --release",
+    "test:server": "node tests/server.mjs"
   },
   "dependencies": {
     "@fontsource-variable/inter": "^5.3.2",

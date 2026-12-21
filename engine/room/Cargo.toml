@@ -1,0 +1,10 @@
+[package]
+name = "zparty-room"
+edition = "2024"
+version = "0.1.0"
+[lib]
+crate-type = ["rlib"]
+
+[dependencies]
+serde_json = "1"
+serde = { version = "1", features = ["derive"] }

@@ -4,3 +4,6 @@ release/
 .DS_Store
 *.log
 .env*
+
+/engine/target/
+/src/generated/

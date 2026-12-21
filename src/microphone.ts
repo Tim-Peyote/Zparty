@@ -1,4 +1,6 @@
+import { mic_constraints } from './generated/zparty_client'
 import voiceModule from './voice-processor.ts?worker&url'
+import dspUrl from './generated/voice.wasm?url'
 import modelUrl from '@sapphi-red/gtcrn-wasm/gtcrn.wasm?url'
 import type { Preferences } from './media'
 
@@ -35,17 +37,21 @@ export function setStudio(track: MediaStreamTrack, studio: boolean, agc: boolean
   return true
 }
 
-let model: Promise<ArrayBuffer> | undefined
-function loadModel() {
-  return (model ??= fetch(modelUrl)
+const binaries = new Map<string, Promise<ArrayBuffer>>()
+function load(url: string) {
+  const cached = binaries.get(url)
+  if (cached) return cached
+  const task = fetch(url)
     .then((r) => {
       if (!r.ok) throw Error('Missing model')
       return r.arrayBuffer()
     })
     .catch((e) => {
-      model = undefined
+      binaries.delete(url)
       throw e
-    }))
+    })
+  binaries.set(url, task)
+  return task
 }
 function deadline<T>(task: Promise<T>) {
   let id: number
@@ -58,15 +64,7 @@ export async function microphone(p: Preferences, notice: (v: string) => void) {
   const neural = p.noise && p.neural
   const studio = p.studio
   const constraints = (native: boolean): MediaTrackConstraints =>
-    ({
-      ...(p.mic ? { deviceId: { exact: p.mic } } : {}),
-      sampleRate: { ideal: 48000 },
-      channelCount: { ideal: 1 },
-      echoCancellation: p.echo,
-      autoGainControl: p.agc && (native || !studio),
-      noiseSuppression: p.noise && (native || !neural),
-      latency: { ideal: 0.01 },
-    }) as MediaTrackConstraints
+    mic_constraints(p.mic, p.echo, p.agc && (native || !studio), p.noise && (native || !neural))
   if (!neural && !studio) return navigator.mediaDevices.getUserMedia({ audio: constraints(true) })
   let ctx: AudioContext | undefined,
     node: AudioWorkletNode | undefined,
@@ -87,11 +85,12 @@ export async function microphone(p: Preferences, notice: (v: string) => void) {
   }
   try {
     ctx = new AudioContext({ sampleRate: 48000, latencyHint: 'interactive' })
-    const [, , binary] = await deadline(
+    const [, , binary, dsp] = await deadline(
       Promise.all([
         ctx.resume(),
         ctx.audioWorklet.addModule(voiceModule),
-        neural ? loadModel() : undefined,
+        neural ? load(modelUrl) : undefined,
+        load(dspUrl),
       ]),
     )
     node = new AudioWorkletNode(ctx, 'zparty-voice', {
@@ -100,7 +99,7 @@ export async function microphone(p: Preferences, notice: (v: string) => void) {
       channelCount: 1,
       channelCountMode: 'explicit',
       outputChannelCount: [1],
-      processorOptions: { binary, studio, strength: p.strength },
+      processorOptions: { binary, dsp, studio, strength: p.strength },
     })
     const processor = node
     await deadline(

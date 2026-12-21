@@ -1,3 +1,4 @@
+import { capture_device } from './generated/zparty_client'
 import { deviceOf, disposeTrack, microphone, setStudio, setStrength } from './microphone'
 import { attachQuality, type Surface } from './stream'
 import type { Slot, Tracks } from './rtc'
@@ -47,21 +48,6 @@ export const defaults: Preferences = {
   resolution: 1080,
   fps: 60,
   system: true,
-}
-
-export function cameraSettings(camera: string) {
-  return { ...(camera ? { deviceId: { exact: camera } } : {}), height: { ideal: 720 }, frameRate: 30 }
-}
-export function audioSettings(device: string, music: boolean, noise: boolean): MediaTrackConstraints {
-  return {
-    ...(device ? { deviceId: { exact: device } } : {}),
-    echoCancellation: !music,
-    noiseSuppression: !music && noise,
-    autoGainControl: !music,
-    channelCount: { ideal: music ? 2 : 1 },
-    sampleRate: { ideal: 48000 },
-    latency: { ideal: 0.01 },
-  } as MediaTrackConstraints
 }
 
 export const computerAudio = new WeakSet<MediaStreamTrack>()
@@ -160,9 +146,7 @@ export class Capture {
         stream = display
         if (p.system && p.screenInput && generation === this.generation) {
           try {
-            const input = await navigator.mediaDevices.getUserMedia({
-              audio: audioSettings(p.screenInput, true, false),
-            })
+            const input = await capture_device(p.screenInput, false)
             const audio = input.getAudioTracks()[0]
             if (!audio) throw Error()
             stream.addTrack(audio)
@@ -177,10 +161,7 @@ export class Capture {
         stream = display
         const sound = stream.getAudioTracks()[0]
         if (sound) computerAudio.add(sound)
-      } else if (slot === 'camera')
-        stream = await navigator.mediaDevices.getUserMedia({
-          video: cameraSettings(p.camera),
-        })
+      } else if (slot === 'camera') stream = await capture_device(p.camera, true)
       else if (slot === 'mic') {
         stream = await microphone(p, (text) => {
           if (
@@ -194,9 +175,7 @@ export class Capture {
           this.notice('Сначала выберите вход секвенсора')
           return
         }
-        stream = await navigator.mediaDevices.getUserMedia({
-          audio: audioSettings(p.music, true, false),
-        })
+        stream = await capture_device(p.music, false)
       }
       if (generation !== this.generation || this.pending.get(slot) !== ticket) {
         stream.getTracks().forEach(disposeTrack)

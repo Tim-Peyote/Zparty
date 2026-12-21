@@ -6,13 +6,17 @@ import { chromium } from 'playwright'
 import { createServer } from 'vite'
 
 test('opt-in screen and music, then eight clients in one channel', { timeout: 135000 }, async (t) => {
-  const peer = fork(new URL('./peer.mjs', import.meta.url))
-  t.after(() => peer.kill())
-  const [port] = await once(peer, 'message')
-  process.env.VITE_TEST_PEER_PORT = String(port)
-  const server = await createServer({ server: { host: '127.0.0.1', port: 0 } })
-  await server.listen()
-  t.after(() => server.close())
+  let url = process.env.ZPARTY_TEST_URL
+  if (!url) {
+    const peer = fork(new URL('./peer.mjs', import.meta.url))
+    t.after(() => peer.kill())
+    const [port] = await once(peer, 'message')
+    process.env.VITE_TEST_PEER_PORT = String(port)
+    const server = await createServer({ server: { host: '127.0.0.1', port: 0 } })
+    await server.listen()
+    t.after(() => server.close())
+    url = server.resolvedUrls.local[0]
+  }
   const browser = await chromium.launch({
     channel: process.env.CI ? undefined : 'chrome',
     args: [
@@ -71,7 +75,7 @@ test('opt-in screen and music, then eight clients in one channel', { timeout: 13
           body: Buffer.from('R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==', 'base64'),
         }),
       )
-    await p.goto(server.resolvedUrls.local[0])
+    await p.goto(url)
     return p
   }
   const button = (p, name) => p.getByRole('button', { name, exact: true })

@@ -1,3 +1,5 @@
+import clientUrl from './generated/zparty_client_bg.wasm?url'
+import startClient, { RoomForm, invite_code } from './generated/zparty_client'
 import { Tooltips } from './Tooltips'
 import { Settings } from './Settings'
 import { Choice, audioOptions, systemDevice, useDevices } from './Choice'
@@ -7,7 +9,7 @@ import { LayoutSwitch, PinTile, useTileMotion, type Layout } from './Layout'
 import { changeQuality, surfaceName } from './stream'
 import { MicMenu, usePushToTalk } from './Voice'
 import { Screen, ScreenPicker } from './Screen'
-import { useEffect, useRef, useState, type ReactNode, type CSSProperties } from 'react'
+import { useLayoutEffect, useEffect, useRef, useState, type ReactNode, type CSSProperties } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
   AudioLines,
@@ -45,7 +47,7 @@ import './motion.css'
 import './studio.css'
 import './settings.css'
 import { Broadcasts, feedKey, liveFeeds, PartyPicker, type Feed } from './Broadcasts'
-import { channels, editChannel, type Channel } from './native'
+import { native, channels, editChannel, type Channel } from './native'
 import { Logo } from './art'
 import { Account, Avatar } from './Account'
 import { profile, type Identity } from './identity'
@@ -53,7 +55,9 @@ import { Session, audioReceivers, type Member, type Room, type Tracks, type Mess
 import { Capture, defaults, type Preferences } from './media'
 
 const presets: Channel[] = [{ id: 'default', title: 'Общая' }]
-const webUrl = 'https://tim-peyote.github.io/Zparty/'
+const webUrl =
+  import.meta.env.VITE_PUBLIC_URL ||
+  (!native ? location.origin + location.pathname : 'https://tim-peyote.github.io/Zparty/')
 type Modal =
   | 'quality'
   | 'account'
@@ -74,7 +78,32 @@ const read = <T,>(key: string, fallback: T): T => {
   }
 }
 const pretty = (code: string) => code.match(/.{1,4}/g)?.join('-') ?? ''
-const clean = (code: string) => code.toUpperCase().replace(/[-\s]/g, '')
+function ChannelForm({
+  create,
+  guest,
+  code,
+  accept,
+}: {
+  create: boolean
+  guest?: string
+  code: string
+  accept: (key: string, nick: string, pass: string) => void
+}) {
+  const form = useRef<HTMLFormElement>(null)
+  const callback = useRef(accept)
+  callback.current = accept
+  useLayoutEffect(() => {
+    const view = new RoomForm(
+      form.current!,
+      create,
+      code,
+      guest,
+      (key: string, nick: string, pass: string) => callback.current(key, nick, pass),
+    )
+    return () => view.free()
+  }, [create, guest, code])
+  return <form ref={form} />
+}
 function Dialog({ title, close, children }: { title: string; close: () => void; children: ReactNode }) {
   const dialog = useRef<HTMLDialogElement>(null)
   useEffect(() => {
@@ -341,13 +370,11 @@ function App() {
   }, [])
   const [modal, setModal] = useState<Modal>(null)
   const [name, setName] = useState(prefs.name)
-  const [title, setTitle] = useState('')
   const [identity, setIdentity] = useState<Identity>()
-  const [password, setPassword] = useState('')
   const [pendingPassword, setPendingPassword] = useState('')
   useEffect(() => {
-    const invite = clean(location.hash.slice(1))
-    if (/^[A-HJ-NP-Z2-9]{16}$/.test(invite)) {
+    const invite = invite_code(location.hash.slice(1))
+    if (invite) {
       setCode(invite)
       setModal('join')
       history.replaceState(null, '', location.pathname + location.search)
@@ -474,7 +501,6 @@ function App() {
   ) {
     if (session.current) return
     const nick = identity?.name || username.trim() || 'Гость'
-    setPassword('')
     setPendingPassword('')
     setNotice('')
     setModal(null)
@@ -531,8 +557,6 @@ function App() {
     })
   }
   function create() {
-    setPassword('')
-    setTitle('')
     setName(prefs.name)
     setModal('create')
   }
@@ -547,7 +571,7 @@ function App() {
     if (room) leave()
     enter({ title: channel.title, code: '' }, true, nick, channel, pass, preview)
   }
-  async function addChannel() {
+  async function addChannel(title: string, name: string, password: string) {
     try {
       const updated = await editChannel(title.trim())
       setCustom(updated)
@@ -699,7 +723,6 @@ function App() {
       return
     }
     setName(prefs.name)
-    setPassword('')
     setCode('')
     setModal('join')
   }
@@ -1313,73 +1336,18 @@ function App() {
                 }}
               />
             ) : (
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault()
-                  if (modal === 'create') void addChannel()
+              <ChannelForm
+                create={modal === 'create'}
+                guest={identity ? undefined : name}
+                code={code}
+                accept={(key, nick, pass) => {
+                  if (modal === 'create') void addChannel(key, nick, pass)
                   else {
                     if (room) leave()
-                    enter({ title: '', code: clean(code) }, false, name, undefined, password)
+                    enter({ title: '', code: key }, false, nick, undefined, pass)
                   }
                 }}
-              >
-                {modal === 'create' ? (
-                  <>
-                    <label>
-                      Название канала
-                      <input
-                        maxLength={48}
-                        value={title}
-                        onChange={(e) => setTitle(e.target.value)}
-                        placeholder="Новая комната"
-                      />
-                    </label>
-                  </>
-                ) : (
-                  <label>
-                    Код приглашения
-                    <input
-                      autoFocus
-                      autoComplete="off"
-                      maxLength={160}
-                      value={code}
-                      onChange={(e) => setCode(e.target.value.split('#').pop()!)}
-                      placeholder="Вставьте код или ссылку"
-                    />
-                  </label>
-                )}
-                <label>
-                  Пароль комнаты
-                  <input
-                    type="password"
-                    autoComplete="off"
-                    maxLength={128}
-                    placeholder="Необязательно"
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                  />
-                </label>
-                {!identity && (
-                  <label>
-                    Ваше имя
-                    <input
-                      maxLength={24}
-                      value={name}
-                      onChange={(e) => setName(e.target.value)}
-                      placeholder="Гость"
-                    />
-                  </label>
-                )}
-                <small>Микрофон и камера при входе выключены.</small>
-                <button
-                  className="primary"
-                  disabled={
-                    modal === 'create' ? !title.trim() : !/^[A-HJ-NP-Z2-9]{16}$/.test(clean(code))
-                  }
-                >
-                  {modal === 'create' ? 'Создать' : 'Войти'}
-                </button>
-              </form>
+              />
             )}
             {notice && <p className={notice.includes('скопирован') ? 'success' : 'warn'}>{notice}</p>}
           </Dialog>
@@ -1393,4 +1361,9 @@ function App() {
     </>
   )
 }
-createRoot(document.getElementById('root')!).render(<App />)
+const root = document.getElementById('root')!
+startClient({ module_or_path: clientUrl })
+  .then(() => createRoot(root).render(<App />))
+  .catch(() => {
+    root.textContent = 'Не удалось загрузить ZParty. Обновите страницу.'
+  })

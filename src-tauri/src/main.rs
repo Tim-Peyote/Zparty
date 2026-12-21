@@ -132,9 +132,37 @@ fn open_giphy(query: String) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
+// Only room control crosses IPC. Media frames stay on the media threads.
+#[derive(Default)]
+struct HostedRoom(Mutex<Option<(String, zparty_room::Room)>>);
+
+#[tauri::command]
+fn room_command(
+    state: State<HostedRoom>,
+    session: String,
+    command: Option<zparty_room::Command>,
+) -> Option<zparty_room::Delivery> {
+    use zparty_room::Command;
+    let mut active = state.0.lock().ok()?;
+    if matches!(&command,Some(Command::Join { id, .. }) if id==&session) {
+        *active = Some((session.clone(), zparty_room::Room::default()));
+    }
+    let (key, room) = active.as_mut()?;
+    if *key != session {
+        return None;
+    }
+    if let Some(command) = command {
+        room.apply(command)
+    } else {
+        *active = None;
+        None
+    }
+}
+
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
+        .manage(HostedRoom::default())
         .setup(|app| {
             let path = app.path().app_data_dir()?.join("channels.json");
             let entries = fs::read(path)
@@ -145,6 +173,7 @@ fn main() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            room_command,
             admission,
             digest,
             channels,

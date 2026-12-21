@@ -2,7 +2,7 @@ name: Browser
 on:
   push:
     branches: [main]
-    paths: ['src/**', 'public/**', 'index.html', 'package*.json', 'vite.config.ts', '.github/workflows/web.yml']
+    paths: ['engine/**', 'scripts/**', 'src/**', 'public/**', 'index.html', 'package*.json', 'vite.config.ts', '.github/workflows/web.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -23,9 +23,11 @@ jobs:
         with:
           node-version: 22
           cache: npm
+      - run: rustup update stable --no-self-update && rustup default stable && rustup target add wasm32-unknown-unknown
       - run: npm ci
       - run: npm run build
         env:
+          VITE_SIGNAL_URL: ${{ vars.VITE_SIGNAL_URL }}
           VITE_GIPHY_API_KEY: ${{ secrets.VITE_GIPHY_API_KEY }}
       - uses: actions/upload-pages-artifact@v3
         with:

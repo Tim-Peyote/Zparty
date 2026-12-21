@@ -1,8 +1,9 @@
+import { capture_display, QualityPicker } from './generated/zparty_client'
 import { Choice, audioOptions } from './Choice'
 import { native } from './native'
 import { PinTile } from './Layout'
-import { changeQuality, receiverFps, displayOptions, surfaceName, type Surface } from './stream'
-import { useEffect, useRef, useState } from 'react'
+import { changeQuality, receiverFps, surfaceName, type Surface } from './stream'
+import { useLayoutEffect, useEffect, useRef, useState } from 'react'
 import { AppWindow, Monitor, PanelsTopLeft, Maximize, Minimize, VolumeX, Volume2 } from 'lucide-react'
 import type { Preferences } from './media'
 
@@ -48,8 +49,11 @@ export function ScreenPicker({
     wait(true)
     setError('')
     try {
-      const stream = await navigator.mediaDevices.getDisplayMedia(
-        displayOptions(p, p.system && !p.screenInput, p.source),
+      const stream: MediaStream = await capture_display(
+        p.source,
+        p.resolution,
+        p.fps,
+        p.system && !p.screenInput,
       )
       const track = stream.getVideoTracks()[0]
       if (!active.current || !track || track.readyState === 'ended') {
@@ -424,42 +428,21 @@ export function Screen({
 }
 
 export function VideoQuality<T extends Preferences>({ p, set }: { p: T; set: (p: T) => void }) {
-  return (
-    <>
-      {' '}
-      <fieldset>
-        <legend>Разрешение</legend>
-        <div className="segmented sizes">
-          {[480, 720, 1080, 1440, 2160, 0].map((n) => (
-            <button
-              type="button"
-              aria-pressed={p.resolution === n}
-              key={n}
-              onClick={() => set({ ...p, resolution: n })}
-            >
-              {n ? n + 'p' : 'Оригинал'}
-            </button>
-          ))}
-        </div>
-      </fieldset>
-      {p.resolution === 0 && (
-        <small>Размер исходного окна или экрана, включая широкоформатные дисплеи.</small>
-      )}
-      <fieldset>
-        <legend>Частота кадров</legend>
-        <div className="segmented">
-          {[30, 60].map((n) => (
-            <button
-              type="button"
-              aria-pressed={p.fps === n}
-              key={n}
-              onClick={() => set({ ...p, fps: n })}
-            >
-              {n} FPS
-            </button>
-          ))}
-        </div>
-      </fieldset>
-    </>
-  )
+  const container = useRef<HTMLDivElement>(null)
+  const picker = useRef<QualityPicker | undefined>(undefined)
+  const edit = useRef({ p, set })
+  edit.current = { p, set }
+  useLayoutEffect(() => {
+    const control = new QualityPicker(container.current!, (key: 'resolution' | 'fps', value: number) => {
+      const { p, set } = edit.current
+      set({ ...p, [key]: value })
+    })
+    picker.current = control
+    return () => {
+      control.free()
+      picker.current = undefined
+    }
+  }, [])
+  useLayoutEffect(() => picker.current?.update(p.resolution, p.fps), [p.resolution, p.fps])
+  return <div ref={container} style={{ display: 'contents' }} />
 }

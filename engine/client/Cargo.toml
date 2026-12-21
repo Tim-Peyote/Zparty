@@ -1,0 +1,21 @@
+[package]
+name = "zparty-client"
+edition = "2024"
+version = "0.1.0"
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+wasm-bindgen = "=0.2.130"
+js-sys = "0.3"
+wasm-bindgen-futures = "0.4"
+web-sys = {version = "0.3",features = [
+    "RtcPeerConnection","RtcConfiguration","RtcIceCandidate","RtcRtpReceiver",
+    "RtcSessionDescriptionInit","RtcSdpType","RtcIceCandidateInit","RtcRtpTransceiver",
+    "RtcRtpTransceiverInit","RtcRtpTransceiverDirection","RtcRtpSender","RtcRtpParameters","RtcSignalingState",
+    "MediaStream","MediaStreamTrack","MediaTrackConstraints",
+    "AudioBuffer","AudioContext",
+    "MediaDevices","Navigator","MediaStreamConstraints","DisplayMediaStreamConstraints","MediaTrackCapabilities","CssStyleDeclaration","Window","Document","Element","EventTarget","Node","HtmlElement","HtmlInputElement","HtmlButtonElement","Event",
+]}
+zparty-room = {path="../room"}
+serde_json="1"

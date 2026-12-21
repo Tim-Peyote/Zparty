@@ -1,9 +1,10 @@
+import { capture_display } from './generated/zparty_client'
 import { AudioStats } from './AudioStats'
 import { Choice, audioOptions, DeviceAccess, useDevices } from './Choice'
 import { useEffect, useRef, useState } from 'react'
 import { AudioLines, MonitorSpeaker, Monitor, Square, Users, Volume2, VolumeX, X } from 'lucide-react'
 import type { Broadcast, Member, Tracks } from './rtc'
-import { displayAudio, surfaceName } from './stream'
+import { surfaceName } from './stream'
 
 export type Feed = { m: Member; slot: Broadcast; token: string }
 export function liveFeeds(members: Member[]): Feed[] {
@@ -157,13 +158,7 @@ export function PartyPicker({
     wait(true)
     report('')
     try {
-      const stream = await navigator.mediaDevices.getDisplayMedia({
-        video: { frameRate: { ideal: 1, max: 5 } },
-        audio: displayAudio(),
-        systemAudio: 'include',
-        windowAudio: 'window',
-        selfBrowserSurface: 'exclude',
-      } as DisplayMediaStreamOptions)
+      const stream: MediaStream = await capture_display('audio', 0, 1, true)
       // Display capture requires video. Discard it before handing off anything to the room.
       const audio = stream.getAudioTracks().find((t) => t.readyState === 'live')
       stream.getTracks().forEach((t) => {
