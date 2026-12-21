@@ -4,7 +4,7 @@ mod codec;
 mod directory;
 mod feedback;
 mod media;
-mod sdp;
+use zparty_room::sdp;
 mod sources;
 mod stats;
 mod ui;

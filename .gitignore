@@ -7,3 +7,5 @@ release/
 
 /engine/target/
 /src/generated/
+
+/native/target/

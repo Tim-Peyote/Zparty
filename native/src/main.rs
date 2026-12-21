@@ -1,0 +1,101 @@
+#![cfg_attr(
+    all(target_os = "windows", not(debug_assertions)),
+    windows_subsystem = "windows"
+)]
+mod ui;
+use gpui::TaskExt;
+
+use gpui::{
+    App, AppContext, AssetSource, Bounds, SharedString, TitlebarOptions, WindowBounds,
+    WindowOptions, px, size,
+};
+use gpui_component::{Root, Theme, ThemeMode};
+use std::borrow::Cow;
+struct Assets;
+impl AssetSource for Assets {
+    fn load(&self, path: &str) -> anyhow::Result<Option<Cow<'static, [u8]>>> {
+        if path == "mascot.svg" {
+            let original = include_str!("../../public/icon.svg");
+            let path = original
+                .lines()
+                .find(|line| line.contains("fill-rule"))
+                .unwrap();
+            return Ok(Some(Cow::Owned(format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100" viewBox="0 0 100 100">{path}</svg>"#).into_bytes())));
+        }
+        gpui_kit_assets::AllAssets.load(path)
+    }
+    fn list(&self, path: &str) -> anyhow::Result<Vec<SharedString>> {
+        gpui_kit_assets::AllAssets.list(path)
+    }
+}
+fn main() {
+    #[cfg(feature = "preview")]
+    if let Some(dir) = std::env::var_os("ZPARTY_PREVIEW_DIR") {
+        preview(std::path::Path::new(&dir)).expect("GPUI offscreen preview");
+        return;
+    }
+
+    gpui_platform::application()
+        .with_assets(Assets)
+        .run(|cx: &mut App| {
+            gpui_component::init(cx);
+            Theme::change(ThemeMode::Dark, None, cx);
+            let bounds = Bounds::centered(None, size(px(1180.), px(760.)), cx);
+            cx.on_window_closed(|cx, _| {
+                if cx.windows().is_empty() {
+                    cx.quit()
+                }
+            })
+            .detach();
+            cx.open_window(
+                WindowOptions {
+                    titlebar: Some(TitlebarOptions {
+                        title: Some("ZParty".into()),
+                        ..Default::default()
+                    }),
+                    window_bounds: Some(WindowBounds::Windowed(bounds)),
+                    window_min_size: Some(size(px(880.), px(590.))),
+                    ..Default::default()
+                },
+                |window, cx| {
+                    let view = cx.new(|cx| ui::Party::new(window, cx));
+                    cx.new(|cx| Root::new(view, window, cx))
+                },
+            )
+            .detach_and_log_err(cx);
+            cx.activate(true);
+        });
+}
+
+#[cfg(feature = "preview")]
+fn preview(dir: &std::path::Path) -> anyhow::Result<()> {
+    use gpui::HeadlessAppContext;
+    let platform = gpui_platform::current_platform(true);
+    let mut test = HeadlessAppContext::with_platform(
+        platform.text_system(),
+        std::sync::Arc::new(Assets),
+        gpui_platform::current_headless_renderer,
+    );
+    test.update(|cx| {
+        gpui_component::init(cx);
+        Theme::change(ThemeMode::Dark, None, cx);
+    });
+    std::fs::create_dir_all(dir)?;
+    for (name, width, height) in [
+        ("home", 1160., 720.),
+        ("settings", 880., 590.),
+        ("call", 930., 640.),
+    ] {
+        let win = test.open_window(size(px(width), px(height)), |w, cx| {
+            let view = cx.new(|cx| ui::Party::preview(name, w, cx));
+            cx.new(|cx| Root::new(view, w, cx))
+        })?;
+        test.run_until_parked();
+        test.update_window(win.into(), |_, w, cx| {
+            w.draw(cx).clear(cx);
+        })?;
+        test.capture_screenshot(win.into())?
+            .save(dir.join(format!("{name}.png")))?;
+    }
+    Ok(())
+}

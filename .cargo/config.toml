@@ -1,0 +1,3 @@
+[env]
+# The Opus CMake project still declares compatibility with pre-3.5 releases.
+CMAKE_POLICY_VERSION_MINIMUM = { value = "3.5", force = false }
