@@ -425,11 +425,6 @@ dialog:has(.preferences) {
   margin-left: auto;
   color: var(--signal);
 }
-.liveTitle {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
 .liveBadge {
   display: inline-flex;
   align-items: center;
@@ -451,16 +446,6 @@ dialog:has(.preferences) {
 }
 .memberList .liveBadge {
   margin-left: auto;
-}
-.workspace .feed .liveTitle b {
-  min-width: 24px;
-}
-.workspace .feedTitle span[title] {
-  max-width: 138px;
-}
-.workspace .feed button.feedStop:hover {
-  background: #ee475c;
-  color: white;
 }
 @media (max-width: 740px) {
   .workspace ~ dialog .preferences {
@@ -507,17 +492,6 @@ dialog:has(.preferences) {
     font-size: 12px;
     padding: 9px;
   }
-}
-.workspace .feed button.signalStats {
-  width: 26px;
-  height: 28px;
-  padding: 4px;
-  background: transparent;
-  color: var(--quiet);
-}
-.workspace .feed button.signalStats:hover {
-  color: var(--ink);
-  background: var(--wash);
 }
 .networkStats dl {
   display: grid;

@@ -108,6 +108,7 @@ try {
       )
       throw error
     })
+  await page.locator('.memberList [data-music=true]').click({ button: 'right' })
   await page.getByRole('button', { name: 'Слушать', exact: true }).waitFor()
   const counts = (mid = '1') =>
     page.evaluate(async (mid) => {
@@ -130,6 +131,7 @@ try {
       (r) => r.type === 'inbound-rtp' && r.mid === '1' && r.totalAudioEnergy > 0.001,
     )
   })
+  await page.locator('.memberList [data-screen=true]').click({ button: 'right' })
   await page.getByRole('button', { name: 'Смотреть', exact: true }).waitFor()
   const videoPackets = () => counts('3')
   if ((await videoPackets()) || (await counts('4')))
@@ -152,6 +154,7 @@ try {
   })
   const beforeSound = await counts('4')
   const before = await videoPackets()
+  await page.locator('.memberList [data-music=true]').click()
   await click('Не слушать')
   await page.waitForTimeout(350)
   const stopped = await counts()
@@ -159,6 +162,7 @@ try {
   if (stopped !== (await counts())) throw Error('Still receiving audio after unsubscribe')
   if ((await videoPackets()) <= before) throw Error('Video stopped with music')
   if ((await counts('4')) <= beforeSound) throw Error('Screen audio stopped with music')
+  await page.locator('.stage').click({ button: 'right' })
   await click('Не смотреть')
   await page.waitForTimeout(350)
   const after = await videoPackets()

@@ -58,7 +58,10 @@ test('opt-in screen and music, then eight clients in one channel', { timeout: 13
       navigator.mediaDevices.getDisplayMedia = async (options) => {
         window.captureRequests ??= []
         window.captureRequests.push(options)
-        const stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: !!options.audio })
+        const stream = await navigator.mediaDevices.getUserMedia({
+          video: true,
+          audio: !!options.audio,
+        })
         const video = stream.getVideoTracks()[0]
         window.lastCapture = stream
         const settings = video.getSettings.bind(video)
@@ -81,8 +84,25 @@ test('opt-in screen and music, then eight clients in one channel', { timeout: 13
   }
   const button = (p, name) => p.getByRole('button', { name, exact: true })
   const click = (p, name) => button(p, name).click()
+  const member = (p, name) =>
+    p.locator('.memberList [data-member]').filter({ has: p.getByText(name, { exact: true }) })
+  const openMember = async (p, name, slot) => {
+    const row = member(p, name)
+    if (slot) await row.and(p.locator('[data-' + slot + '="true"]')).waitFor()
+    await row.click({ button: 'right' })
+    await p.locator('.memberMenu').waitFor()
+  }
+  const action = async (p, name, label) => {
+    await openMember(
+      p,
+      name,
+      label.includes('смотреть') || label === 'Смотреть' ? 'screen' : 'music',
+    )
+    await click(p, label)
+  }
   const host = await client()
-  if (process.env.SHOTS) await host.screenshot({ animations: 'disabled', path: '/tmp/zparty-home.png' })
+  if (process.env.SHOTS)
+    await host.screenshot({ animations: 'disabled', path: '/tmp/zparty-home.png' })
   const preview = await client()
   await preview.getByLabel('Имя в канале').fill('Лена')
   await click(preview, 'Микрофон при входе')
@@ -101,7 +121,9 @@ test('opt-in screen and music, then eight clients in one channel', { timeout: 13
   await click(preview, 'Подключиться')
   await preview.locator('.person').filter({ hasText: 'Лена' }).waitFor()
   await preview.waitForFunction(
-    () => document.querySelector('.person video')?.srcObject?.getVideoTracks()[0] === window.previewCam,
+    () =>
+      document.querySelector('.person video')?.srcObject?.getVideoTracks()[0] ===
+      window.previewCam,
   )
   assert.equal(await button(preview, 'Микрофон').getAttribute('aria-pressed'), 'true')
   await click(preview, 'Выйти')
@@ -110,7 +132,10 @@ test('opt-in screen and music, then eight clients in one channel', { timeout: 13
   await preview.close()
   await click(host, 'Войти в аккаунт')
   assert.deepEqual(
-    await host.getByRole('group', { name: 'Доступ к профилю' }).getByRole('button').allTextContents(),
+    await host
+      .getByRole('group', { name: 'Доступ к профилю' })
+      .getByRole('button')
+      .allTextContents(),
     ['Вход', 'Регистрация'],
   )
   await click(host, 'Регистрация')
@@ -120,10 +145,10 @@ test('opt-in screen and music, then eight clients in one channel', { timeout: 13
   await click(host, 'Зарегистрироваться')
   await host.locator('.me').filter({ hasText: 'Артём' }).waitFor()
   await click(host, 'Профиль')
-  assert.deepEqual(await host.locator('dialog form button:not(.palette button)').allTextContents(), [
-    'Сохранить',
-    'Выйти',
-  ])
+  assert.deepEqual(
+    await host.locator('dialog form button:not(.palette button)').allTextContents(),
+    ['Сохранить', 'Выйти'],
+  )
   await click(host, 'Выйти')
   await host.reload()
   await click(host, 'Войти в аккаунт')
@@ -188,11 +213,15 @@ test('opt-in screen and music, then eight clients in one channel', { timeout: 13
   await click(guest, 'GIF')
   const search = guest.getByLabel('Поиск GIF')
   await search.fill('batman')
-  assert.equal(await guest.locator('.giphyLink').getAttribute('href'), 'https://giphy.com/search/batman')
+  assert.equal(
+    await guest.locator('.giphyLink').getAttribute('href'),
+    'https://giphy.com/search/batman',
+  )
   assert.equal(await guest.locator('.gifList img').count(), 0)
   await search.fill('https://giphy.com/gifs/HBOMax-batman-dc-comics-hbo-max-Sx2jWspiy33gYxNNuo')
   await guest.waitForFunction(() => document.querySelector('.gifList img')?.naturalWidth > 0)
-  if (process.env.SHOTS) await guest.screenshot({ animations: 'disabled', path: '/tmp/zparty-gif.png' })
+  if (process.env.SHOTS)
+    await guest.screenshot({ animations: 'disabled', path: '/tmp/zparty-gif.png' })
   await click(guest, 'GIF с GIPHY')
   await third.waitForFunction(() => document.querySelector('article .chatGif')?.naturalWidth > 0)
   assert.equal(
@@ -244,7 +273,10 @@ test('opt-in screen and music, then eight clients in one channel', { timeout: 13
   await click(host, 'Трансляция')
   await host.getByLabel('Передавать звук').check()
   assert.deepEqual(
-    await host.getByRole('group', { name: 'Частота кадров' }).getByRole('button').allTextContents(),
+    await host
+      .getByRole('group', { name: 'Частота кадров' })
+      .getByRole('button')
+      .allTextContents(),
     ['30 FPS', '60 FPS'],
   )
   assert.equal(await button(host, '60 FPS').getAttribute('aria-pressed'), 'true')
@@ -254,6 +286,14 @@ test('opt-in screen and music, then eight clients in one channel', { timeout: 13
   await host.locator('.sourcePreview video').waitFor()
   assert.equal(await button(guest, 'Смотреть').count(), 0)
   await click(host, 'Начать показ')
+  await member(guest, 'Арт').and(guest.locator('[data-screen="true"]')).waitFor()
+  assert.equal(await guest.locator('.broadcasts,.memberMenu').count(), 0)
+  assert.equal(await button(guest, 'Смотреть').count(), 0)
+  await member(guest, 'Арт').click()
+  await button(guest, 'Смотреть').waitFor()
+  await guest.keyboard.press('Escape')
+  await guest.locator('.memberMenu').waitFor({ state: 'detached' })
+  await member(guest, 'Арт').press('Shift+F10')
   await button(guest, 'Смотреть').waitFor()
   await sending(host, 3, 0)
   await sending(host, 4, 0)
@@ -267,10 +307,18 @@ test('opt-in screen and music, then eight clients in one channel', { timeout: 13
   })
   assert.equal(await third.locator('.stage').count(), 0)
   await guest.locator('.people.grid .stage').waitFor()
-  const sizes = [[1180, 760], [880, 590], [390, 844], [1680, 740]]
+  const sizes = [
+    [1180, 760],
+    [880, 590],
+    [390, 844],
+    [1680, 740],
+  ]
   await checkLayout(guest, 'four', 'grid', sizes)
   await guest.evaluate(() => {
-    window.playing = [...document.querySelectorAll('.people video')].map((el) => [el, el.srcObject])
+    window.playing = [...document.querySelectorAll('.people video')].map((el) => [
+      el,
+      el.srcObject,
+    ])
   })
   await click(guest, 'Фокус')
   await guest.locator('.stage.featured').waitFor()
@@ -285,7 +333,10 @@ test('opt-in screen and music, then eight clients in one channel', { timeout: 13
   await button(guest, 'Выйти из полноэкранного режима').click()
   await click(guest, 'Закрепить Арт')
   await guest.locator('.person.featured').filter({ hasText: 'Арт' }).waitFor()
-  await checkLayout(guest, 'camera', 'focus', [[1180, 760], [1680, 740]])
+  await checkLayout(guest, 'camera', 'focus', [
+    [1180, 760],
+    [1680, 740],
+  ])
   await click(guest, 'Закрепить экран')
   await guest.locator('.stage.featured').waitFor()
   assert.equal(
@@ -315,7 +366,8 @@ test('opt-in screen and music, then eight clients in one channel', { timeout: 13
   await click(host, 'Выбрать окно')
   await host.locator('.sourcePreview video').waitFor()
   await click(host, 'Начать показ')
-  await guest.locator('.feed').getByText('Окно приложения').waitFor()
+  await openMember(guest, 'Арт', 'screen')
+  await guest.locator('.memberMenu').getByText('Окно приложения').waitFor()
   await button(guest, 'Смотреть').waitFor()
   await sending(host, 3, 0)
   await click(guest, 'Смотреть')
@@ -328,7 +380,10 @@ test('opt-in screen and music, then eight clients in one channel', { timeout: 13
   assert.equal(requests[1].monitorTypeSurfaces, 'exclude')
   assert.deepEqual({ ...requests[0].video, displaySurface: 'window' }, requests[1].video)
   assert.deepEqual(requests[0].audio, requests[1].audio)
-  assert.equal(await host.evaluate(() => window.lastCapture.getVideoTracks()[0].contentHint), 'motion')
+  assert.equal(
+    await host.evaluate(() => window.lastCapture.getVideoTracks()[0].contentHint),
+    'motion',
+  )
   await sending(host, 4, 1)
   await click(host, 'Качество трансляции')
   await click(host, '30 FPS')
@@ -383,22 +438,32 @@ test('opt-in screen and music, then eight clients in one channel', { timeout: 13
   // One publisher, two independently subscribed clients, five live tracks.
   await music(host)
   await guest.locator('.memberList .liveBadge').waitFor()
+  await openMember(guest, 'Арт', 'music')
+  await button(guest, 'Не смотреть').waitFor()
   await button(guest, 'Слушать').waitFor()
+  if (process.env.SHOTS)
+    await guest.screenshot({ path: '/tmp/zp-actions.png', animations: 'disabled' })
   await sending(host, 1, 0)
   await click(guest, 'Слушать')
-  await click(third, 'Слушать')
+  await action(third, 'Арт', 'Слушать')
+  await openMember(host, 'Арт')
   await host.getByTitle('Слушатели').filter({ hasText: /^2$/ }).waitFor()
+  await host.keyboard.press('Escape')
   await sending(host, 1, 2)
   await guest.waitForFunction(() =>
     window.pcs.some(
       (pc) =>
-        pc.getTransceivers().length === 5 && pc.getTransceivers().every((t) => !t.receiver.track.muted),
+        pc.getTransceivers().length === 5 &&
+        pc.getTransceivers().every((t) => !t.receiver.track.muted),
     ),
   )
   const voice = await host.evaluate(() => {
     const tracks = window.pcs.find((pc) => pc.getTransceivers().length === 5).getTransceivers()
     window.beforeStudio = tracks.map((t) => t.sender.track)
-    return { ...window.micInput.getSettings(), processed: window.beforeStudio[0] !== window.micInput }
+    return {
+      ...window.micInput.getSettings(),
+      processed: window.beforeStudio[0] !== window.micInput,
+    }
   })
   assert.equal(voice.echoCancellation, true)
   assert.equal(voice.autoGainControl, true)
@@ -424,7 +489,7 @@ test('opt-in screen and music, then eight clients in one channel', { timeout: 13
   await host.keyboard.press('Escape')
   await host.locator('.micMenu').waitFor({ state: 'detached' })
   if (process.env.SHOTS) await guest.screenshot({ path: '/tmp/zparty-five.png' })
-  await click(guest, 'Не слушать')
+  await action(guest, 'Арт', 'Не слушать')
   await sending(host, 1, 1)
   await sending(host, 3, 1)
   await sending(host, 4, 1)
@@ -435,16 +500,18 @@ test('opt-in screen and music, then eight clients in one channel', { timeout: 13
   await sending(host, 2, 2)
   await click(host, 'Завершить пати')
   await sending(host, 1, 0)
-  await button(third, 'Не слушать').waitFor({ state: 'hidden' })
+  await member(third, 'Арт').and(third.locator('[data-music="false"]')).waitFor()
   await guest.waitForFunction(() => document.querySelector('.stage video')?.videoWidth > 0)
   await music(guest)
+  await openMember(third, 'Маша', 'music')
   await button(third, 'Слушать').waitFor()
   await sending(guest, 1, 0)
   await click(third, 'Слушать')
   await sending(guest, 1, 1)
   await third.waitForFunction(
     () =>
-      [...document.querySelectorAll('video[hidden]')].filter((el) => el.currentTime > 0).length === 2,
+      [...document.querySelectorAll('video[hidden]')].filter((el) => el.currentTime > 0)
+        .length === 2,
   )
   await third.waitForFunction(() =>
     window.pcs.some((pc) => {
@@ -491,7 +558,8 @@ test('opt-in screen and music, then eight clients in one channel', { timeout: 13
       return peak > -65 && Math.abs(frequency - [440, 880][index]) < 20
     }),
   )
-  await third.locator('.feed .signalStats').click()
+  await openMember(third, 'Маша', 'music')
+  await third.locator('.memberMenu .signalStats').click()
   await third
     .locator('.networkStats dd')
     .nth(1)
@@ -500,38 +568,44 @@ test('opt-in screen and music, then eight clients in one channel', { timeout: 13
   console.log('Rehearsal receiver', await third.locator('.networkStats dd').allTextContents())
   await click(third, 'Закрыть')
   await music(third)
-  await click(guest, 'Слушать')
+  await action(guest, 'Саша', 'Слушать')
   await sending(third, 1, 1)
   await click(host, 'Микрофон')
   await sending(host, 0, 0)
   await sending(host, 3, 1)
-  if (process.env.SHOTS) await guest.screenshot({ animations: 'disabled', path: '/tmp/zparty-call.png' })
+  if (process.env.SHOTS)
+    await guest.screenshot({ animations: 'disabled', path: '/tmp/zparty-call.png' })
+  await guest.locator('.stage').click({ button: 'right' })
   await click(guest, 'Не смотреть')
   await sending(host, 3, 0)
   await sending(host, 4, 0)
-  await click(third, 'Не слушать')
+  await action(third, 'Маша', 'Не слушать')
   await sending(guest, 1, 0)
   await sending(third, 1, 1)
   await click(third, 'Завершить пати')
-  await button(guest, 'Не слушать').waitFor({ state: 'hidden' })
+  await member(guest, 'Саша').and(guest.locator('[data-music="false"]')).waitFor()
   await music(third)
-  await button(guest, 'Слушать').waitFor()
+  await member(guest, 'Саша').and(guest.locator('[data-music="true"]')).waitFor()
   await sending(third, 1, 0)
   await click(host, 'Остановить')
   await click(guest, 'Завершить пати')
   await click(third, 'Завершить пати')
-  await host.locator('.feed').waitFor({ state: 'detached' })
+  await host.locator('.memberList .liveBadge').waitFor({ state: 'detached' })
   await click(host, 'Пати')
   await click(host, 'Выбрать источник')
+  await openMember(guest, 'Арт', 'music')
   await button(guest, 'Слушать').waitFor()
-  assert.equal(await host.evaluate(() => window.lastCapture.getVideoTracks()[0].readyState), 'ended')
+  assert.equal(
+    await host.evaluate(() => window.lastCapture.getVideoTracks()[0].readyState),
+    'ended',
+  )
   await sending(host, 1, 0)
   await sending(host, 3, 0)
   await click(guest, 'Слушать')
   await sending(host, 1, 1)
-  await click(third, 'Слушать')
+  await action(third, 'Арт', 'Слушать')
   await sending(host, 1, 2)
-  await click(guest, 'Не слушать')
+  await action(guest, 'Арт', 'Не слушать')
   await sending(host, 1, 1)
   await third.waitForFunction(() =>
     [...document.querySelectorAll('video[hidden]')].some(
@@ -540,29 +614,38 @@ test('opt-in screen and music, then eight clients in one channel', { timeout: 13
   )
   await click(host, 'Завершить пати')
   await sending(host, 1, 0)
-  await third.locator('.feed').waitFor({ state: 'detached' })
+  await third.locator('.memberList .liveBadge').waitFor({ state: 'detached' })
   await click(host, 'Трансляция')
   await host.evaluate(() => (window.overrideSurface = 'monitor'))
   await click(host, 'Выбрать окно')
   await host.getByText('Выбран весь экран.', { exact: false }).waitFor()
   assert.equal(
-    await host.evaluate(() => window.lastCapture.getTracks().every((t) => t.readyState === 'ended')),
+    await host.evaluate(() =>
+      window.lastCapture.getTracks().every((t) => t.readyState === 'ended'),
+    ),
     true,
   )
   await host.evaluate(() => (window.overrideSurface = undefined))
   await click(host, 'Выбрать окно')
   await click(host, 'Назад')
   assert.equal(
-    await host.evaluate(() => window.lastCapture.getTracks().every((t) => t.readyState === 'ended')),
+    await host.evaluate(() =>
+      window.lastCapture.getTracks().every((t) => t.readyState === 'ended'),
+    ),
     true,
   )
   await host.getByLabel('Передавать звук').uncheck()
   await click(host, 'Выбрать окно')
   await click(host, 'Начать показ')
+  await member(guest, 'Арт').and(guest.locator('[data-screen="true"]')).waitFor()
+  await click(guest, 'Скрыть каналы')
+  await guest.locator('.person').filter({ hasText: 'Арт' }).click({ button: 'right' })
   await guest.getByTitle('Показ без звука').waitFor()
   await click(guest, 'Смотреть')
   await sending(host, 3, 1)
   await sending(host, 4, 0)
+  await guest.locator('.count').click()
+  await member(guest, 'Арт').waitFor()
   // The eighth participant must be able to join, chat and subscribe to an existing stream.
   const listeners = []
   for (const name of ['Иван', 'Крис', 'Борис', 'Лена', 'Нина']) listeners.push(await join(name))
@@ -571,16 +654,25 @@ test('opt-in screen and music, then eight clients in one channel', { timeout: 13
   await eighth.getByPlaceholder('Сообщение').fill('От восьмого')
   await click(eighth, 'Отправить')
   await guest.getByText('От восьмого').waitFor()
+  await eighth.setViewportSize({ width: 390, height: 844 })
+  await eighth.locator('.who').filter({ hasText: 'Арт' }).click()
   await click(eighth, 'Смотреть')
+  await eighth.setViewportSize({ width: 1180, height: 790 })
   await eighth.waitForFunction(() => document.querySelector('.stage video')?.videoWidth > 0)
+  await openMember(host, 'Арт')
   await host.getByTitle('Зрители').filter({ hasText: /^2$/ }).waitFor()
+  await host.keyboard.press('Escape')
   await click(eighth, 'Сетка')
   await eighth.locator('.people[data-count="9"]').waitFor()
   await checkLayout(eighth, 'nine', 'grid', sizes)
   await click(eighth, 'Фокус')
   await checkLayout(eighth, 'eight-thumbs', 'focus', sizes)
   await click(eighth, 'Чат')
-  await checkLayout(eighth, 'no-chat', 'focus', [[1180, 760], [390, 844], [844, 390]])
+  await checkLayout(eighth, 'no-chat', 'focus', [
+    [1180, 760],
+    [390, 844],
+    [844, 390],
+  ])
   await click(eighth, 'Чат')
   for (const listener of listeners) await click(listener, 'Выйти')
   await host.locator('.count').filter({ hasText: /^3$/ }).waitFor()

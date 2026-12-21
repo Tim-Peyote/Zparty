@@ -194,17 +194,6 @@
 .brand .fold svg {
   color: currentColor;
 }
-.workspace .feed button.feedStop {
-  display: grid;
-  place-items: center;
-  height: 30px;
-  min-width: 30px;
-  padding: 0;
-}
-.workspace .feed button.feedStop:hover {
-  color: #dc4539;
-  background: #dc453917;
-}
 .workspace .meeting {
   container-type: inline-size;
   gap: 10px;
@@ -358,101 +347,8 @@
   max-width: calc(100% - 60px);
   text-overflow: ellipsis;
 }
-.people .person .level {
-  background: #151613e0;
-}
 .people .person .meter {
   height: 2px;
-}
-.workspace .broadcasts {
-  flex-direction: row;
-  max-height: none;
-  overflow-x: auto;
-  gap: 6px;
-  min-width: 0;
-  scrollbar-width: thin;
-  scrollbar-color: #8886 transparent;
-}
-.workspace .feed {
-  flex: 1 0 auto;
-  min-height: 48px;
-  display: flex;
-  gap: 8px;
-  padding: 6px 8px 6px 12px;
-  border-radius: 12px;
-  border: 1px solid var(--edge);
-  background: var(--raised);
-}
-.workspace .feedTitle {
-  min-width: 0;
-  margin-right: auto;
-}
-.workspace .feedTitle b,
-.workspace .feedTitle span {
-  display: block;
-  max-width: 128px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 12px;
-  color: var(--ink);
-  font-weight: 600;
-}
-.workspace .feedTitle span {
-  font-weight: 450;
-  font-size: 11px;
-  color: var(--quiet);
-  margin-top: 2px;
-}
-.workspace .feed > svg {
-  width: 18px;
-  color: var(--live);
-}
-.workspace .feed button {
-  font-size: 12px;
-  font-weight: 550;
-  border-radius: 8px;
-  white-space: nowrap;
-}
-.workspace .feed button:not(.primary) {
-  color: var(--ink);
-  background: var(--highlight);
-}
-.workspace .feed > span {
-  color: var(--quiet);
-  font-size: 12px;
-}
-.workspace .feedVolume {
-  flex: 0 0 auto;
-  max-width: none;
-  gap: 4px;
-}
-.workspace .feedVolume svg {
-  display: block;
-  color: var(--quiet);
-}
-.workspace .feedVolume input {
-  width: 65px;
-  min-width: 0;
-  cursor: pointer;
-}
-.broadcasts:has(.feed:nth-child(2)) .feedVolume input {
-  width: 40px;
-}
-.broadcasts:has(.feed:nth-child(2)) .feedVolume svg {
-  display: none;
-}
-.broadcasts:has(.feed:nth-child(2)) .feedTitle b,
-.broadcasts:has(.feed:nth-child(2)) .feedTitle span {
-  max-width: 74px;
-}
-.broadcasts:has(.feed:nth-child(3)) .feed {
-  gap: 6px;
-  padding: 6px 7px;
-}
-.broadcasts:has(.feed:nth-child(3)) .feed button {
-  padding: 8px;
-  font-size: 11px;
 }
 .workspace footer {
   display: flex;
@@ -690,28 +586,11 @@
 .workspace .brand > svg {
   color: var(--ink);
 }
-.workspace .feed button.primary {
-  color: var(--surface);
-  background: var(--ink);
-  border: 0;
-}
-.workspace .feed input {
-  accent-color: var(--live);
-}
 .workspace .people {
   --accent: #7ce0bb;
 }
 .workspace .mediaPanel {
   --accent: #f5f6f7;
-}
-
-.workspace .feedStop svg {
-  width: 15px;
-  height: 15px;
-}
-.workspace .feedStop svg.lucide-square {
-  width: 12px;
-  height: 12px;
 }
 .workspace.chalk ~ dialog {
   color-scheme: light;

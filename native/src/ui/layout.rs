@@ -1,4 +1,5 @@
 use super::*;
+use gpui_component::menu::{ContextMenuExt, ShowContextMenu};
 use gpui_component::{Sizable, tooltip::Tooltip};
 use std::sync::Arc;
 
@@ -227,6 +228,14 @@ impl Party {
                         .gap_2()
                         .children(self.members.iter().map(|m| {
                             row()
+                                .id(SharedString::from(format!("roster-{}", m.id)))
+                                .focusable()
+                                .cursor_pointer()
+                                .rounded_md()
+                                .hover(|el| el.bg(paint(CONTROL)))
+                                .on_click(|_, w, cx| {
+                                    w.dispatch_action(Box::new(ShowContextMenu), cx)
+                                })
                                 .gap_2()
                                 .child(self.account.person(m, 24., m.id == self.me))
                                 .child(
@@ -243,6 +252,7 @@ impl Party {
                                     14.,
                                     DIM,
                                 ))
+                                .context_menu(self.member_menu(m.id.clone(), cx))
                         })),
                 )
             })
@@ -748,9 +758,18 @@ impl Party {
                     }),
             )
             .when(live, |el| {
-                el.child(div().w(px(1.)).h(px(18.)).bg(paint(LINE)))
-                    .child(icon("users", 16., DIM))
-                    .child(label(self.members.len().to_string()))
+                el.child(div().w(px(1.)).h(px(18.)).bg(paint(LINE))).child(
+                    row()
+                        .id("member-count")
+                        .gap_1()
+                        .child(icon("users", 16., DIM))
+                        .child(label(self.members.len().to_string()))
+                        .when(self.collapsed, |e| {
+                            e.cursor_pointer()
+                                .tooltip(|w, cx| Tooltip::new("Показать участников").build(w, cx))
+                                .on_click(cx.listener(|v, _, w, cx| v.act(Action::Collapse, w, cx)))
+                        }),
+                )
             })
             .child(div().flex_1())
             .map(|el| {
@@ -837,7 +856,7 @@ impl Party {
                 }
             })
     }
-    fn tile(&self, m: &Member, height: f32, cx: &Context<Self>) -> Stateful<Div> {
+    fn tile(&self, m: &Member, height: f32, cx: &Context<Self>) -> impl IntoElement + use<> {
         let mine = m.id == self.me;
         let key = m.id.clone();
         let image = self.cameras.get(if mine { ":local" } else { &m.id });
@@ -851,6 +870,7 @@ impl Party {
         let mic = m.live("mic");
         row()
             .id(SharedString::from(format!("member-{}", m.id)))
+            .focusable()
             .relative()
             .overflow_hidden()
             .justify_center()
@@ -901,6 +921,9 @@ impl Party {
                         if short { 11. } else { 14. },
                         if mic { 0xffffff } else { 0xff9f9f },
                     ))
+                    .when(self.collapsed && !m.streams.is_empty(), |el| {
+                        el.child(div().rounded_full().size(px(6.)).bg(paint(RED)))
+                    })
                     .child(
                         div()
                             .text_size(px(if short { 10. } else { 12. }))
@@ -919,11 +942,12 @@ impl Party {
                 };
                 v.act(Action::Focus(target), w, cx);
             }))
+            .context_menu(self.member_menu(m.id.clone(), cx))
     }
-    fn focused(&self) -> bool {
+    pub(super) fn focused(&self) -> bool {
         self.focus.is_some() || (!self.manual_grid && self.video.is_some())
     }
-    fn focused_member(&self) -> Option<&Member> {
+    pub(super) fn focused_member(&self) -> Option<&Member> {
         if !self.focused() {
             return None;
         }
@@ -946,11 +970,6 @@ impl Party {
         let viewport = window.viewport_size();
         let sidebar = if self.collapsed { 0. } else { 218. };
         let chat = if self.chat { 284. } else { 0. };
-        let strip = if self.members.iter().any(|m| !m.streams.is_empty()) {
-            51. + 12.
-        } else {
-            0.
-        };
         let pending = self.video.is_none() && self.watching.iter().any(|k| k.contains(":screen:"));
         let bounds = Size::new(
             f32::from(viewport.width) as f64 - sidebar - chat - 28.,
@@ -959,7 +978,6 @@ impl Party {
                 - 26.
                 - 52.
                 - 12.
-                - strip
                 - if pending { 28. } else { 0. },
         );
         let mut gallery = col().flex_1().min_w_0().min_h_0().gap_2().overflow_hidden();
@@ -987,7 +1005,8 @@ impl Party {
             if let Some(m) = item {
                 frame.child(self.tile(m, size.h as f32, cx))
             } else {
-                let image = &self.video.as_ref().unwrap().1;
+                let (stream_key, image) = self.video.as_ref().unwrap();
+                let publisher = stream_key.split(':').next().unwrap_or_default().to_owned();
                 frame.child(
                     div()
                         .id("live-screen")
@@ -1008,7 +1027,8 @@ impl Party {
                                 Some(String::new())
                             };
                             v.act(Action::Focus(target), w, cx);
-                        })),
+                        }))
+                        .context_menu(self.member_menu(publisher, cx)),
                 )
             }
         };
@@ -1091,158 +1111,6 @@ impl Party {
                 .child(stage)
                 .child(thumbs),
         )
-    }
-    fn broadcasts(&self, window: &Window, cx: &Context<Self>) -> Div {
-        let width = f32::from(window.viewport_size().width)
-            - if self.collapsed { 0. } else { 218. }
-            - if self.chat { 284. } else { 0. }
-            - 28.;
-        let streams = self
-            .members
-            .iter()
-            .flat_map(|m| {
-                ["screen", "music"]
-                    .into_iter()
-                    .filter_map(move |kind| m.streams.get(kind).map(|token| (m, kind, token)))
-            })
-            .collect::<Vec<_>>();
-        let pages_needed = streams.len() > ((width + 8.) / 172.).floor() as usize;
-        let available = width - if pages_needed { 80. } else { 0. };
-        let count = ((available + 8.) / 172.).floor().max(1.) as usize;
-        let pages = streams.len().div_ceil(count).max(1);
-        let page = self.broadcast_page.min(pages - 1);
-        let card = ((available + 8.) / count.min(streams.len().max(1)) as f32 - 8.).min(255.);
-        let small = card < 230.;
-        let mut strip = row().h(px(51.)).flex_none().min_w_0();
-        if pages > 1 {
-            strip = strip.child(self.tool(
-                "back-stream",
-                "chevron-left",
-                "Предыдущие эфиры",
-                FG,
-                Action::BroadcastPage((page + pages - 1) % pages),
-                cx,
-            ));
-        }
-        for (m, kind, token) in streams.into_iter().skip(page * count).take(count) {
-            let screen = kind == "screen";
-            let own = self.me == m.id;
-            let active = self.watching.contains(&format!("{}:{kind}:{token}", m.id));
-            let action = match (own, screen) {
-                (true, true) => Action::Share(None),
-                (true, false) => Action::StopMusic,
-                (_, true) => Action::Watch(m.id.clone(), token.clone()),
-                (_, false) => Action::Listen(m.id.clone(), token.clone()),
-            };
-            let caption = if active || own {
-                ""
-            } else if screen {
-                "Смотреть"
-            } else {
-                "Слушать"
-            };
-            let symbol = if own {
-                "square"
-            } else if active {
-                "x"
-            } else {
-                ""
-            };
-            let detail = if screen {
-                "Трансляция"
-            } else {
-                "Пати"
-            };
-            strip = strip.child(
-                row()
-                    .h_full()
-                    .w(px(card))
-                    .px_2()
-                    .flex_none()
-                    .rounded_lg()
-                    .bg(paint(PANEL))
-                    .border_1()
-                    .border_color(paint(LINE))
-                    .when(!small, |el| {
-                        el.child(icon(
-                            if screen { "monitor" } else { "audio-lines" },
-                            17.,
-                            GREEN,
-                        ))
-                    })
-                    .child(
-                        col()
-                            .min_w_0()
-                            .flex_1()
-                            .overflow_hidden()
-                            .child(
-                                row()
-                                    .gap_1()
-                                    .child(
-                                        div()
-                                            .text_size(px(12.))
-                                            .min_w_0()
-                                            .flex_1()
-                                            .truncate()
-                                            .child(if own {
-                                                "Вы".into()
-                                            } else {
-                                                m.name.clone()
-                                            }),
-                                    )
-                                    .when(!small, |el| el.child(badge()))
-                                    .when(small, |el| {
-                                        el.child(
-                                            div()
-                                                .flex_none()
-                                                .size(px(6.))
-                                                .rounded_full()
-                                                .bg(paint(RED)),
-                                        )
-                                    }),
-                            )
-                            .child(
-                                label(if own {
-                                    format!(
-                                        "{detail} · {}",
-                                        if screen { self.viewers } else { self.audience }
-                                    )
-                                } else {
-                                    detail.to_string()
-                                })
-                                .truncate()
-                                .text_size(px(11.)),
-                            ),
-                    )
-                    .child(
-                        self.button(format!("{}-{kind}", m.id), symbol, caption, FG, action, cx)
-                            .h(px(30.))
-                            .px_2()
-                            .text_size(px(12.))
-                            .tooltip(move |w, cx| {
-                                Tooltip::new(if own {
-                                    "Завершить эфир"
-                                } else if active {
-                                    "Отключиться от эфира"
-                                } else {
-                                    caption
-                                })
-                                .build(w, cx)
-                            }),
-                    ),
-            );
-        }
-        if pages > 1 {
-            strip = strip.child(self.tool(
-                "next-stream",
-                "chevron-right",
-                "Следующие эфиры",
-                FG,
-                Action::BroadcastPage((page + 1) % pages),
-                cx,
-            ));
-        }
-        strip
     }
     fn stage(&self, compact: bool, window: &Window, cx: &Context<Self>) -> Div {
         let controls = row()
@@ -1331,9 +1199,6 @@ impl Party {
                     .px(px(14.))
                     .pt(px(14.))
                     .pb(px(12.))
-                    .when(self.members.iter().any(|m| !m.streams.is_empty()), |el| {
-                        el.child(self.broadcasts(window, cx))
-                    })
                     .child(self.gallery(window, cx))
                     .child(row().justify_center().child(controls)),
             )

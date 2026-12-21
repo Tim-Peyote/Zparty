@@ -1,0 +1,132 @@
+.workspace .memberList > [data-member],
+.workspace .people .who,
+.count[role='button'] {
+  cursor: pointer;
+  pointer-events: auto;
+  -webkit-touch-callout: none;
+  user-select: none;
+}
+.workspace .memberList > [data-member] {
+  margin-inline: -6px;
+  padding-inline: 6px;
+  border-radius: 7px;
+}
+.workspace .memberList > [data-member]:is(:hover, :focus-visible) {
+  background: var(--highlight);
+}
+.workspace .memberMenu {
+  position: fixed;
+  z-index: 120;
+  width: min(250px, calc(100vw - 16px));
+  max-height: calc(100dvh - 16px);
+  overflow: auto;
+  background: var(--raised);
+  color: var(--ink);
+  border: 1px solid var(--edge);
+  padding: 6px;
+  border-radius: 14px;
+  box-shadow:
+    0 14px 42px #05080c36,
+    0 2px 6px #05080c30;
+  text-align: left;
+  font-size: 13px;
+}
+.memberMenu strong,
+.memberMenu small {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.memberMenu strong {
+  padding: 7px 10px 10px;
+}
+.memberMenu small {
+  color: var(--quiet);
+  font-size: 11px;
+  font-weight: 500;
+  margin-top: 2px;
+}
+.workspace .memberMenu button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 9px 10px;
+  color: inherit;
+  background: transparent;
+  font: inherit;
+  font-weight: 550;
+  border-radius: 8px;
+  text-align: left;
+  justify-content: flex-start;
+}
+.workspace .memberMenu button:is(:hover, :focus-visible) {
+  background: var(--highlight);
+}
+.memberMenu button span:first-of-type {
+  margin-right: auto;
+  min-width: 0;
+}
+.memberMenu button span[title] {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--quiet);
+}
+.memberMenu svg {
+  width: 16px;
+  height: 16px;
+  flex: none;
+}
+.workspace .memberMenu .endShare {
+  color: #ff8790;
+}
+.workspace.chalk .memberMenu .endShare {
+  color: #b51e36;
+}
+.memberMenu .streamAction,
+.memberMenu .voiceGain {
+  border-top: 1px solid var(--edge);
+  padding-block: 4px;
+}
+.memberMenu .voiceGain {
+  padding: 6px 10px 10px;
+  border-bottom: 1px solid var(--edge);
+  margin-bottom: 4px;
+}
+.memberMenu .streamTools,
+.memberMenu .streamGain {
+  display: flex;
+  align-items: center;
+  flex-direction: row;
+  min-width: 0;
+  gap: 7px;
+  color: var(--quiet);
+  margin: 0;
+}
+.memberMenu .streamTools {
+  padding: 0 6px 4px 10px;
+}
+.memberMenu .streamGain {
+  flex: 1;
+  padding-block: 4px;
+}
+.memberMenu .streamGain input {
+  width: 0;
+  flex: 1;
+  min-width: 0;
+  cursor: pointer;
+  accent-color: var(--live);
+}
+.memberMenu output {
+  font-size: 11px;
+  min-width: 32px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.workspace .memberMenu .signalStats {
+  width: 28px;
+  height: 28px;
+  padding: 6px;
+}

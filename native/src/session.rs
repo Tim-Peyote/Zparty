@@ -82,6 +82,7 @@ pub enum Command {
     Camera(Option<video::Camera>),
     Deaf(bool),
     Volume(u8),
+    Gain(String, usize, u8),
     Output(String),
     Processing(u8),
     Leave,
@@ -398,6 +399,9 @@ async fn run(
                             Err(e)=>emit!(Event::Notice(e.to_string())),
                         }
                     }
+                }
+                Some(Command::Gain(id,index,level))=>{
+                    if let Some(gain)=call.peers.get(&id).and_then(|p|p.gains.get(index)){gain.store(level.min(100),Ordering::Relaxed);}
                 }
                 Some(Command::Volume(n))=>call.mixer.2.store(100-n.min(100),Ordering::Release),
                 Some(Command::Deaf(muted))=>call.mixer.1.store(muted,Ordering::Release),

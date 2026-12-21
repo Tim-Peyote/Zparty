@@ -122,7 +122,6 @@ aside {
 .messages article:nth-last-child(2) {
   animation: messageIn 0.15s var(--snap);
 }
-.feed,
 .pickerScroll {
   animation: fadeIn 0.15s ease-out;
 }
@@ -137,7 +136,6 @@ aside {
 .composer .send {
   animation: ack 0.18s var(--snap);
 }
-.level,
 .ping {
   transition: opacity 0.15s;
 }
@@ -260,9 +258,6 @@ aside {
     :is(line, path[d^='m2 2']) {
     stroke-dasharray: 30;
     animation: muteSlash 0.19s var(--snap);
-  }
-  .feed .liveBadge {
-    animation: ack 0.3s var(--snap);
   }
 }
 @keyframes muteSlash {

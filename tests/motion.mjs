@@ -164,6 +164,7 @@ try {
         ?.getTransceivers()
         .map((t) => !!t.sender.track),
     )
+  await guest.locator('.memberList [data-screen=true]').click()
   await button(guest, 'Смотреть').waitFor()
   assert.ok(!(await senders())?.some(Boolean))
   await click(guest, 'Смотреть')

@@ -1,8 +1,19 @@
 import { capture_display } from './generated/zparty_client'
 import { AudioStats } from './AudioStats'
 import { Choice, audioOptions, DeviceAccess, useDevices } from './Choice'
-import { useEffect, useRef, useState } from 'react'
-import { AudioLines, MonitorSpeaker, Monitor, Square, Users, Volume2, VolumeX, X } from 'lucide-react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import {
+  AudioLines,
+  MonitorSpeaker,
+  Monitor,
+  Square,
+  Users,
+  Volume2,
+  VolumeX,
+  X,
+  Maximize,
+  Minimize,
+} from 'lucide-react'
 import type { Broadcast, Member, Tracks } from './rtc'
 import { surfaceName } from './stream'
 
@@ -17,8 +28,12 @@ export function liveFeeds(members: Member[]): Feed[] {
 }
 export const feedKey = ({ m, slot, token }: Feed) => m.id + ':' + slot + ':' + token
 
-export function Broadcasts({
-  feeds,
+export type MenuAnchor = { id: string; x: number; y: number; trigger: HTMLElement }
+
+export function MemberMenu({
+  anchor,
+  member,
+  close,
   remote,
   latency,
   self,
@@ -27,8 +42,12 @@ export function Broadcasts({
   toggle,
   volume,
   adjust,
+  pin,
+  pinned,
 }: {
-  feeds: Feed[]
+  anchor: MenuAnchor
+  member: Member
+  close: () => void
   remote: Record<string, Tracks>
   latency: Record<string, number>
   self: string
@@ -37,89 +56,161 @@ export function Broadcasts({
   toggle: (f: Feed) => void
   volume: Record<string, number>
   adjust: (key: string, value: number) => void
+  pin: () => void
+  pinned: boolean
 }) {
-  if (!feeds.length) return null
+  const panel = useRef<HTMLDivElement>(null)
+  const own = self === member.id
+  const feeds = liveFeeds([member])
+  const dismiss = useRef(close)
+  dismiss.current = close
+  useLayoutEffect(() => {
+    const menu = panel.current!
+    const place = () => {
+      menu.style.left = Math.max(8, Math.min(innerWidth - menu.offsetWidth - 8, anchor.x)) + 'px'
+      menu.style.top = Math.max(8, Math.min(innerHeight - menu.offsetHeight - 8, anchor.y)) + 'px'
+    }
+    const outside = (e: Event) => {
+      if (!(e.target instanceof Element) || menu.contains(e.target) || e.target.closest('dialog'))
+        return
+      dismiss.current()
+    }
+    const keys = (e: KeyboardEvent) => {
+      if (document.querySelector('dialog[open]')) return
+      if (e.key === 'Escape') {
+        e.preventDefault()
+        dismiss.current()
+        anchor.trigger.focus({ preventScroll: true })
+      } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        if (e.target instanceof HTMLInputElement) return
+        const buttons = Array.from(menu.querySelectorAll('button'))
+        if (!buttons.length) return
+        e.preventDefault()
+        const i = buttons.indexOf(document.activeElement as HTMLButtonElement)
+        buttons[(i + (e.key === 'ArrowDown' ? 1 : -1) + buttons.length) % buttons.length].focus()
+      }
+    }
+    place()
+    const observer = new ResizeObserver(place)
+    observer.observe(menu)
+    menu.querySelector('button')?.focus({ preventScroll: true })
+    document.addEventListener('pointerdown', outside, true)
+    document.addEventListener('focusin', outside)
+    document.addEventListener('keydown', keys)
+    window.addEventListener('resize', place)
+    return () => {
+      observer.disconnect()
+      document.removeEventListener('pointerdown', outside, true)
+      document.removeEventListener('focusin', outside)
+      document.removeEventListener('keydown', keys)
+      window.removeEventListener('resize', place)
+    }
+  }, [anchor])
+  function slider(id: string, label: string) {
+    return (
+      <label className="streamGain" title={label}>
+        <Volume2 />
+        <input
+          aria-label={label}
+          type="range"
+          min="0"
+          max="1"
+          step=".01"
+          value={volume[id] ?? 1}
+          onChange={(e) => adjust(id, +e.target.value)}
+        />
+        <output>{Math.round((volume[id] ?? 1) * 100)}%</output>
+      </label>
+    )
+  }
   return (
-    <div className="broadcasts">
+    <div
+      ref={panel}
+      className="memberMenu"
+      role="dialog"
+      aria-label={'Действия · ' + member.name}
+      onContextMenu={(e) => e.preventDefault()}
+    >
+      <strong>{member.name}</strong>
       {feeds.map((f) => {
-        const { m, slot } = f,
-          key = feedKey(f),
-          own = m.id === self,
-          music = slot === 'music',
+        const key = feedKey(f),
+          music = f.slot === 'music',
           active = watching.includes(key)
-        const audio = remote[m.id]?.[music ? 'music' : 'system']
-        const compact = feeds.length > 1
-        const title = music ? (m.computer ? 'Звук компьютера' : 'Репетиция') : surfaceName(m.surface)
+        const title = music
+          ? member.computer
+            ? 'Звук компьютера'
+            : 'Репетиция'
+          : surfaceName(member.surface)
+        const audio = remote[member.id]?.[music ? 'music' : 'system']
+        const hasAudio = music || member.active.includes('system')
         const label = own
-          ? 'Завершить'
-          : active
-            ? music
+          ? music
+            ? 'Завершить пати'
+            : 'Остановить показ'
+          : music
+            ? active
               ? 'Не слушать'
-              : 'Не смотреть'
-            : music
-              ? 'Слушать'
+              : 'Слушать'
+            : active
+              ? 'Не смотреть'
               : 'Смотреть'
-        const stop = compact && (own || active)
         return (
-          <div
-            className="feed"
-            data-slot={slot}
-            aria-label={m.name + ' · ' + title}
-            data-active={active || own}
-            key={key}
-          >
-            {music ? <AudioLines /> : <Monitor />}
-            <div className="feedTitle">
-              <div className="liveTitle">
-                <b>{own ? 'Вы' : m.name}</b>
-                <i className="liveBadge">Эфир</i>
-              </div>
-              <span title={title}>{compact && !music && m.surface === 'window' ? 'Окно' : title}</span>
-            </div>
-            {!music && !m.active.includes('system') && (
-              <span className="silent" title="Показ без звука">
-                <VolumeX />
-                Без звука
-              </span>
-            )}
-
-            {active && audio && (music || m.active.includes('system')) && (
-              <AudioStats name={m.name + ' · ' + title} track={audio} rtt={latency[m.id]} />
-            )}
-            {own ? (
-              <span title={music ? 'Слушатели' : 'Зрители'}>
-                <Users />
-                {audience[slot]}
-              </span>
-            ) : (
-              active &&
-              (music || m.active.includes('system')) && (
-                <label className="feedVolume" title="Громкость эфира">
-                  <Volume2 />
-                  <input
-                    aria-label={'Громкость эфира ' + m.name}
-                    title={title}
-                    type="range"
-                    min="0"
-                    max="1"
-                    step=".01"
-                    value={volume[key] ?? 1}
-                    onChange={(e) => adjust(key, +e.target.value)}
-                  />
-                </label>
-              )
-            )}
+          <section className="streamAction" data-slot={f.slot} key={key}>
             <button
-              onClick={() => toggle(f)}
-              data-tip={label + ' · ' + title}
               aria-label={label}
-              className={stop ? 'feedStop' : own || active ? '' : 'primary'}
+              className={own ? 'endShare' : ''}
+              onClick={() => {
+                close()
+                toggle(f)
+              }}
             >
-              {stop ? own ? <Square size={13} fill="currentColor" /> : <X size={15} /> : label}
+              {own ? <Square /> : active ? <X /> : music ? <AudioLines /> : <Monitor />}
+              <span>
+                {label}
+                <small>{title}</small>
+              </span>
+              {!hasAudio && (
+                <span title="Показ без звука">
+                  <VolumeX />
+                </span>
+              )}
+              {own && (
+                <span title={music ? 'Слушатели' : 'Зрители'}>
+                  <Users />
+                  {audience[f.slot]}
+                </span>
+              )}
             </button>
-          </div>
+            {active && hasAudio && (
+              <div className="streamTools">
+                {slider(key, 'Громкость эфира ' + member.name + ' · ' + title)}
+                {audio && (
+                  <AudioStats
+                    name={member.name + ' · ' + title}
+                    track={audio}
+                    rtt={latency[member.id]}
+                  />
+                )}
+              </div>
+            )}
+          </section>
         )
       })}
+      {!own && (
+        <div className="voiceGain">
+          <small>Голос</small>
+          {slider(member.id, 'Громкость голоса ' + member.name)}
+        </div>
+      )}
+      <button
+        onClick={() => {
+          close()
+          pin()
+        }}
+      >
+        {pinned ? <Minimize /> : <Maximize />}
+        {pinned ? 'Вернуть сетку' : 'В фокус'}
+      </button>
     </div>
   )
 }
@@ -226,7 +317,8 @@ export function PartyPicker({
           </small>
           {sharingSound && (
             <small className="warn">
-              У показа уже есть звук. Выберите другой источник, чтобы слушатели не слышали его дважды.
+              У показа уже есть звук. Выберите другой источник, чтобы слушатели не слышали его
+              дважды.
             </small>
           )}
         </>
@@ -244,8 +336,8 @@ export function PartyPicker({
             <DeviceAccess state={access} />
           )}
           <small>
-            Подключите инструмент к звуковой карте или направьте выход DAW на Loopback. Для репетиции
-            используйте наушники.
+            Подключите инструмент к звуковой карте или направьте выход DAW на Loopback. Для
+            репетиции используйте наушники.
           </small>
           <div className="cleanAudio">
             <AudioLines />

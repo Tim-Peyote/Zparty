@@ -1,6 +1,7 @@
 mod account;
 mod chat;
 mod layout;
+mod member_menu;
 mod settings;
 mod sharing;
 use gpui::{FontWeight, prelude::*, *};
@@ -54,7 +55,6 @@ enum Action {
     Camera,
     Deaf,
     Collapse,
-    BroadcastPage(usize),
     Focus(Option<String>),
     QuickMic,
     QuickOutput,
@@ -171,7 +171,7 @@ pub struct Party {
     volume: u8,
     focus: Option<String>,
     manual_grid: bool,
-    broadcast_page: usize,
+    levels: std::collections::HashMap<(String, usize), u8>,
     cam: bool,
     opening: bool,
     cam_generation: u64,
@@ -254,7 +254,7 @@ impl Party {
             deaf: false,
             focus: None,
             manual_grid: false,
-            broadcast_page: 0,
+            levels: Default::default(),
             cam: false,
             opening: false,
             cam_generation: 0,
@@ -318,7 +318,7 @@ impl Party {
         self.cam = false;
         self.focus = None;
         self.manual_grid = false;
-        self.broadcast_page = 0;
+        self.levels.clear();
         self.preview_mic = None;
         self.want_mic = false;
         self.quick = 0;
@@ -401,6 +401,8 @@ impl Party {
                         "depart"
                     });
                 }
+                self.levels
+                    .retain(|(id, _), _| members.iter().any(|m| &m.id == id));
                 self.account.cache(&members);
                 self.members = members;
             }
@@ -640,7 +642,6 @@ impl Party {
                 self.cue("saved");
             }
             Action::Link => {}
-            Action::BroadcastPage(page) => self.broadcast_page = page,
             Action::Collapse => self.collapsed = !self.collapsed,
             Action::Focus(id) => {
                 self.manual_grid = id.is_none();

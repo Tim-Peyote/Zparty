@@ -1,6 +1,6 @@
 [package]
 name = "zparty"
-version = "0.1.0-alpha.14"
+version = "0.1.0-alpha.15"
 description = "ZParty desktop audio and video channels"
 authors = ["ZParty"]
 repository = "https://github.com/Tim-Peyote/Zparty"

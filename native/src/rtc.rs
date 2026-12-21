@@ -41,6 +41,7 @@ pub struct Peer {
     pending: Vec<RTCIceCandidateInit>,
     listen: Arc<AtomicU8>,
     queues: [Pcm; 3],
+    pub gains: [Arc<AtomicU8>; 3],
     offerer: bool,
 }
 fn audio_track(slot: &str) -> Arc<TrackLocalStaticSample> {
@@ -106,6 +107,8 @@ impl Peer {
         let gate = listen.clone();
         let queues = std::array::from_fn(|_| mixer.source());
         let incoming = queues.clone();
+        let gains = std::array::from_fn(|_| Arc::new(AtomicU8::new(100)));
+        let levels = gains.clone();
         let selection = video::Selection::default();
         let screen_key = selection.clone();
         let camera_key = video::Selection::default();
@@ -117,6 +120,7 @@ impl Peer {
             let key = screen_key.clone();
             let camera = cam.clone();
             let queues = incoming.clone();
+            let levels = levels.clone();
             let gate = gate.clone();
             // webrtc-rs serializes callbacks on this peer. Release the callback
             // immediately so the first live input cannot block all other tracks.
@@ -152,7 +156,8 @@ impl Peer {
                 let Ok(mut decoder) = opus::Decoder::new(48000, opus::Channels::Stereo) else {
                     return;
                 };
-                let queue = &queues[usize::from(mid.min(2))];
+                let index = usize::from(mid.min(2));
+                let queue = &queues[index];
                 let mut pcm = [0f32; 11520];
                 let bit = match mid {
                     0 => 1,
@@ -166,6 +171,7 @@ impl Peer {
                         previous = None;
                         continue;
                     }
+                    let gain = f32::from(levels[index].load(Ordering::Relaxed)) / 100.;
                     let seq = packet.header.sequence_number;
                     if let Some(last) = previous {
                         let step = seq.wrapping_sub(last);
@@ -185,7 +191,7 @@ impl Peer {
                             && gate.load(Ordering::Acquire) & bit != 0
                         {
                             for pair in pcm[..2 * n].as_chunks::<2>().0 {
-                                queue.force_push(*pair);
+                                queue.force_push([pair[0] * gain, pair[1] * gain]);
                             }
                         }
                     }
@@ -194,7 +200,7 @@ impl Peer {
                         && gate.load(Ordering::Acquire) & bit != 0
                     {
                         for pair in pcm[..2 * n].as_chunks::<2>().0 {
-                            queue.force_push(*pair);
+                            queue.force_push([pair[0] * gain, pair[1] * gain]);
                         }
                     }
                     if gate.load(Ordering::Acquire) & bit == 0 {
@@ -266,6 +272,7 @@ impl Peer {
             music,
             listen,
             queues,
+            gains,
             offerer,
             pending: Vec::new(),
         })

@@ -90,6 +90,8 @@ fn preview(dir: &std::path::Path) -> anyhow::Result<()> {
     });
     std::fs::create_dir_all(dir)?;
     for (name, width, height) in [
+        ("member-menu", 1180., 760.),
+        ("tile-menu", 1180., 760.),
         ("home", 1180., 760.),
         ("registration", 1180., 760.),
         ("alone", 1180., 760.),
@@ -107,14 +109,57 @@ fn preview(dir: &std::path::Path) -> anyhow::Result<()> {
         ("duo", 1180., 760.),
         ("many", 880., 590.),
     ] {
+        let contextual = matches!(name, "member-menu" | "tile-menu");
+        if std::env::var_os("ZPARTY_MENU_PREVIEW").is_some() && !contextual {
+            continue;
+        }
         let win = test.open_window(size(px(width), px(height)), |w, cx| {
-            let view = cx.new(|cx| ui::Party::preview(name, w, cx));
+            let view =
+                cx.new(|cx| ui::Party::preview(if contextual { "call" } else { name }, w, cx));
             cx.new(|cx| Root::new(view, w, cx))
         })?;
         test.run_until_parked();
         test.update_window(win.into(), |_, w, cx| {
             w.draw(cx).clear(cx);
         })?;
+        if contextual {
+            use gpui::{InputEvent, MouseButton, MouseDownEvent, MouseUpEvent, point};
+            let (button, position) = if name == "member-menu" {
+                (MouseButton::Left, point(px(100.), px(206.)))
+            } else {
+                (MouseButton::Right, point(px(580.), px(485.)))
+            };
+            test.update_window(win.into(), |_, w, cx| {
+                w.simulate_mouse_move(position, cx);
+                w.dispatch_event(
+                    MouseDownEvent {
+                        button,
+                        position,
+                        click_count: 1,
+                        first_mouse: false,
+                        modifiers: Default::default(),
+                    }
+                    .to_platform_input(),
+                    cx,
+                );
+                w.dispatch_event(
+                    MouseUpEvent {
+                        button,
+                        position,
+                        click_count: 1,
+                        modifiers: Default::default(),
+                    }
+                    .to_platform_input(),
+                    cx,
+                );
+            })?;
+            test.run_until_parked();
+            test.advance_clock(std::time::Duration::from_millis(220));
+            test.run_until_parked();
+            test.update_window(win.into(), |_, w, cx| {
+                w.draw(cx).clear(cx);
+            })?;
+        }
         test.capture_screenshot(win.into())?
             .save(dir.join(format!("{name}.png")))?;
     }

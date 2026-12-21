@@ -1,5 +1,9 @@
 import clientUrl from './generated/zparty_client_bg.wasm?url'
-import startClient, { RoomForm, invite_code, Activity as VoiceDetector } from './generated/zparty_client'
+import startClient, {
+  RoomForm,
+  invite_code,
+  Activity as VoiceDetector,
+} from './generated/zparty_client'
 import { Tooltips } from './Tooltips'
 import { selectableServer } from './room-engine'
 import { Settings } from './Settings'
@@ -10,7 +14,14 @@ import { LayoutSwitch, PinTile, useTileMotion, type Layout } from './Layout'
 import { changeQuality, surfaceName } from './stream'
 import { MicMenu, usePushToTalk } from './Voice'
 import { Screen, ScreenPicker } from './Screen'
-import { useLayoutEffect, useEffect, useRef, useState, type ReactNode, type CSSProperties } from 'react'
+import {
+  useLayoutEffect,
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+  type CSSProperties,
+} from 'react'
 import { createRoot } from 'react-dom/client'
 import {
   AudioLines,
@@ -47,7 +58,15 @@ import './style.css'
 import './motion.css'
 import './studio.css'
 import './settings.css'
-import { Broadcasts, feedKey, liveFeeds, PartyPicker, type Feed } from './Broadcasts'
+import './member-menu.css'
+import {
+  MemberMenu,
+  type MenuAnchor,
+  feedKey,
+  liveFeeds,
+  PartyPicker,
+  type Feed,
+} from './Broadcasts'
 import { native, channels, editChannel, type Channel } from './native'
 import { Logo } from './art'
 import { Account, Avatar } from './Account'
@@ -105,7 +124,15 @@ function ChannelForm({
   }, [create, guest, code])
   return <form ref={form} />
 }
-function Dialog({ title, close, children }: { title: string; close: () => void; children: ReactNode }) {
+function Dialog({
+  title,
+  close,
+  children,
+}: {
+  title: string
+  close: () => void
+  children: ReactNode
+}) {
   const dialog = useRef<HTMLDialogElement>(null)
   useEffect(() => {
     dialog.current?.showModal()
@@ -348,7 +375,10 @@ function Lobby({
 }
 
 function App() {
-  const [prefs, setPrefs] = useState<Preferences>(() => ({ ...defaults, ...read('preferences', {}) }))
+  const [prefs, setPrefs] = useState<Preferences>(() => ({
+    ...defaults,
+    ...read('preferences', {}),
+  }))
   const [dark, setDark] = useState(() =>
     read('zparty.dark', window.matchMedia('(prefers-color-scheme: dark)').matches),
   )
@@ -532,11 +562,15 @@ function App() {
           const valid = new Set(liveFeeds(list).map(feedKey))
           setLevels((old) =>
             Object.fromEntries(
-              Object.entries(old).filter(([key]) => valid.has(key) || list.some((m) => m.id === key)),
+              Object.entries(old).filter(
+                ([key]) => valid.has(key) || list.some((m) => m.id === key),
+              ),
             ),
           )
           setRemote((prev) =>
-            Object.fromEntries(Object.entries(prev).filter(([id]) => list.some((m) => m.id === id))),
+            Object.fromEntries(
+              Object.entries(prev).filter(([id]) => list.some((m) => m.id === id)),
+            ),
           )
         },
         message: (m) => {
@@ -544,7 +578,8 @@ function App() {
           if (!chatOpen.current || !following.current) setUnread((n) => n + 1)
         },
         track: (id, key, t) => setRemote((prev) => ({ ...prev, [id]: { ...prev[id], [key]: t } })),
-        latency: (id, rtt) => setLatency((prev) => (prev[id] === rtt ? prev : { ...prev, [id]: rtt })),
+        latency: (id, rtt) =>
+          setLatency((prev) => (prev[id] === rtt ? prev : { ...prev, [id]: rtt })),
       },
       identity,
       pass,
@@ -591,6 +626,49 @@ function App() {
   }
   const owner = members[0]?.id === self
   const get = (m: Member): Tracks => (m.id === self ? local : (remote[m.id] ?? {}))
+  const [menu, setMenu] = useState<MenuAnchor>()
+  const touchTimer = useRef<number | undefined>(undefined)
+  const held = useRef(false)
+  const cancelTouch = () => window.clearTimeout(touchTimer.current)
+  useEffect(() => cancelTouch, [])
+  const menuMember = members.find((m) => m.id === menu?.id)
+  useEffect(() => {
+    if (!room || modal || !menuMember) setMenu(undefined)
+  }, [room, modal, menuMember?.id])
+  function menuFor(id: string) {
+    function show(trigger: HTMLElement, x?: number, y?: number) {
+      const r = trigger.getBoundingClientRect()
+      setMenu({ id, trigger, x: x ?? r.right + 6, y: y ?? r.top })
+    }
+    return {
+      tabIndex: 0,
+      'aria-haspopup': 'dialog' as const,
+      onClick: (e: React.MouseEvent<HTMLElement>) => {
+        e.stopPropagation()
+        show(e.currentTarget)
+      },
+      onContextMenu: (e: React.MouseEvent<HTMLElement>) => {
+        cancelTouch()
+        e.preventDefault()
+        e.stopPropagation()
+        if (e.clientX || e.clientY) show(e.currentTarget, e.clientX, e.clientY)
+        else show(e.currentTarget)
+      },
+      onKeyDown: (e: React.KeyboardEvent<HTMLElement>) => {
+        if (e.target !== e.currentTarget) return
+        if (
+          e.key === 'Enter' ||
+          e.key === ' ' ||
+          e.key === 'ContextMenu' ||
+          (e.key === 'F10' && e.shiftKey)
+        ) {
+          e.preventDefault()
+          e.stopPropagation()
+          show(e.currentTarget)
+        }
+      },
+    }
+  }
   const feeds = liveFeeds(members)
   const subscribed = (f: Feed) => watching.includes(feedKey(f))
   const playing = (m: Member, slot: 'screen' | 'music') =>
@@ -711,7 +789,9 @@ function App() {
   return (
     <>
       <Tooltips />
-      <div className={'workspace ' + (dark ? 'graphite' : 'chalk') + (collapsed ? ' collapsed' : '')}>
+      <div
+        className={'workspace ' + (dark ? 'graphite' : 'chalk') + (collapsed ? ' collapsed' : '')}
+      >
         <section className="sidebar">
           <div className="brand">
             <Logo />
@@ -778,9 +858,20 @@ function App() {
                   {current && room && (
                     <div className="memberList">
                       {members.map((m) => (
-                        <div key={m.id}>
+                        <div
+                          key={m.id}
+                          {...menuFor(m.id)}
+                          data-member={m.id}
+                          data-screen={!!m.streams.screen}
+                          data-music={!!m.streams.music}
+                          data-tip={
+                            m.streams.screen || m.streams.music ? 'Управление эфиром' : undefined
+                          }
+                        >
                           <Avatar person={m} />
-                          <span title={m.tag ? '@' + m.login + ' · ' + m.tag : 'Гость'}>{m.name}</span>
+                          <span title={m.tag ? '@' + m.login + ' · ' + m.tag : 'Гость'}>
+                            {m.name}
+                          </span>
                           {(m.streams.screen || m.streams.music) && (
                             <i
                               className="liveBadge"
@@ -816,7 +907,9 @@ function App() {
             <button
               className="me"
               aria-label="Профиль"
-              data-tip={identity ? '@' + identity.login + ' · ' + identity.tag : 'Вход и регистрация'}
+              data-tip={
+                identity ? '@' + identity.login + ' · ' + identity.tag : 'Вход и регистрация'
+              }
               onClick={() => setModal('account')}
             >
               <Avatar person={identity ?? me ?? profile({ name: nick })} />
@@ -864,14 +957,34 @@ function App() {
               {room?.protected && <LockKeyhole />}
             </div>
             {!room && !identity && (
-              <button className="invite" data-tip="Войти в аккаунт" onClick={() => setModal('account')}>
+              <button
+                className="invite"
+                data-tip="Войти в аккаунт"
+                onClick={() => setModal('account')}
+              >
                 <UserPlus />
                 Войти в аккаунт
               </button>
             )}
             {room && (
               <>
-                <span className="count" title="Участники">
+                <span
+                  className="count"
+                  title={collapsed ? 'Показать участников' : 'Участники'}
+                  {...(collapsed
+                    ? {
+                        role: 'button',
+                        tabIndex: 0,
+                        onClick: () => collapse(false),
+                        onKeyDown: (e: React.KeyboardEvent) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault()
+                            collapse(false)
+                          }
+                        },
+                      }
+                    : {})}
+                >
                   <Users />
                   {members.length}
                 </span>
@@ -887,12 +1000,16 @@ function App() {
                 <button
                   aria-label="Чат"
                   aria-expanded={chat}
-                  data-tip={unread ? 'Новых сообщений: ' + unread : chat ? 'Скрыть чат' : 'Открыть чат'}
+                  data-tip={
+                    unread ? 'Новых сообщений: ' + unread : chat ? 'Скрыть чат' : 'Открыть чат'
+                  }
                   className={'icon ' + (chat ? 'lit ' : '') + (unread ? 'unread' : '')}
                   onClick={toggleChat}
                 >
                   <MessageSquare />
-                  {!!unread && !chat && <span className="badge">{unread > 99 ? '99+' : unread}</span>}
+                  {!!unread && !chat && (
+                    <span className="badge">{unread > 99 ? '99+' : unread}</span>
+                  )}
                 </button>
               </>
             )}
@@ -922,19 +1039,12 @@ function App() {
           ) : (
             <main className="call">
               <div className="meeting">
-                <Broadcasts
-                  feeds={feeds}
-                  remote={remote}
-                  latency={latency}
-                  self={self}
-                  audience={audience}
-                  watching={watching}
-                  toggle={selectFeed}
-                  volume={levels}
-                  adjust={(key, value) => setLevels({ ...levels, [key]: value })}
-                />
                 <div
                   ref={gallery}
+                  onContextMenu={(e) => {
+                    if (main && e.target instanceof Element && e.target.closest('.stage'))
+                      menuFor(main.id).onContextMenu(e)
+                  }}
                   data-count={tileCount}
                   className={'people ' + (focused ? 'focus' : 'grid')}
                   style={{ '--thumbs': Math.max(1, tileCount - 1) } as CSSProperties}
@@ -963,6 +1073,34 @@ function App() {
                       <div
                         className={'person' + (target === m.id ? ' featured' : '')}
                         key={m.id}
+                        onPointerDown={(e) => {
+                          held.current = false
+                          if (
+                            e.pointerType !== 'touch' ||
+                            (e.target instanceof Element && e.target.closest('button,input'))
+                          )
+                            return
+                          cancelTouch()
+                          const trigger = e.currentTarget,
+                            x = e.clientX,
+                            y = e.clientY
+                          touchTimer.current = window.setTimeout(() => {
+                            if (!trigger.isConnected) return
+                            held.current = true
+                            setMenu({ id: m.id, trigger, x, y })
+                          }, 480)
+                        }}
+                        onPointerUp={cancelTouch}
+                        onPointerCancel={cancelTouch}
+                        onPointerLeave={cancelTouch}
+                        onClickCapture={(e) => {
+                          if (held.current) {
+                            e.preventDefault()
+                            e.stopPropagation()
+                            held.current = false
+                          }
+                        }}
+                        onContextMenu={menuFor(m.id).onContextMenu}
                         style={{ '--tint': m.color } as CSSProperties}
                         onClick={(e) => {
                           if (
@@ -1006,21 +1144,7 @@ function App() {
                             {latency[m.id]} мс RTT
                           </span>
                         )}
-                        {!mine && (
-                          <label className="level">
-                            <Volume2 />
-                            <input
-                              aria-label={'Громкость ' + m.name}
-                              type="range"
-                              min="0"
-                              max="1"
-                              step=".01"
-                              value={level}
-                              onChange={(e) => setLevels({ ...levels, [m.id]: Number(e.target.value) })}
-                            />
-                          </label>
-                        )}
-                        <div className="who">
+                        <div className="who" {...menuFor(m.id)} aria-label={'Действия · ' + m.name}>
                           {m.active.includes('mic') ? <Mic /> : <MicOff />}
                           <span>
                             {m.name}
@@ -1032,7 +1156,9 @@ function App() {
                         {mine && (local.music || local.mic) && (
                           <Meter track={(local.music || local.mic)!} />
                         )}
-                        {!mine && m.active.includes('mic') && t.mic && <VoiceActivity track={t.mic} />}
+                        {!mine && m.active.includes('mic') && t.mic && (
+                          <VoiceActivity track={t.mic} />
+                        )}
                       </div>
                     )
                   })}
@@ -1076,7 +1202,9 @@ function App() {
                     <button
                       aria-label={local.music ? 'Завершить пати' : 'Пати'}
                       data-tip={
-                        local.music ? 'Завершить пати' : 'Передать звук компьютера или начать репетицию'
+                        local.music
+                          ? 'Завершить пати'
+                          : 'Передать звук компьютера или начать репетицию'
                       }
                       className={local.music ? 'on' : ''}
                       onClick={() => toggle('music')}
@@ -1120,7 +1248,9 @@ function App() {
                     {messages.map((m, i) => {
                       const prev = messages[i - 1]
                       const grouped =
-                        prev?.author === m.author && prev.name === m.name && m.time - prev.time < 120000
+                        prev?.author === m.author &&
+                        prev.name === m.name &&
+                        m.time - prev.time < 120000
                       return (
                         <article className={grouped ? 'followup' : ''} key={m.time + ':' + i}>
                           {!grouped && <Avatar person={m} />}
@@ -1161,6 +1291,24 @@ function App() {
             </main>
           )}
         </section>
+        {room && menu && menuMember && !modal && (
+          <MemberMenu
+            key={menu.id}
+            anchor={menu}
+            member={menuMember}
+            close={() => setMenu(undefined)}
+            remote={remote}
+            latency={latency}
+            self={self}
+            audience={audience}
+            watching={watching}
+            toggle={selectFeed}
+            volume={levels}
+            adjust={(key, value) => setLevels((old) => ({ ...old, [key]: value }))}
+            pin={() => focusTile(menu.id)}
+            pinned={target === menu.id}
+          />
+        )}
       </div>
       {busy ? (
         <Dialog title="Подключаемся…" close={leave}>
@@ -1203,8 +1351,8 @@ function App() {
                   </small>
                 )}
                 <small>
-                  Отправьте ссылку друзьям или попросите их нажать «Войти по коду». Приглашение действует
-                  до конца звонка.
+                  Отправьте ссылку друзьям или попросите их нажать «Войти по коду». Приглашение
+                  действует до конца звонка.
                 </small>
                 <button
                   title="Скопировать код"
@@ -1283,7 +1431,13 @@ function App() {
                   onClick={() => {
                     leave()
                     if (next)
-                      enter({ title: next.title, code: '' }, true, prefs.name, next, pendingPassword)
+                      enter(
+                        { title: next.title, code: '' },
+                        true,
+                        prefs.name,
+                        next,
+                        pendingPassword,
+                      )
                   }}
                 >
                   Закрыть для всех
@@ -1334,7 +1488,9 @@ function App() {
                 }}
               />
             )}
-            {notice && <p className={notice.includes('скопирован') ? 'success' : 'warn'}>{notice}</p>}
+            {notice && (
+              <p className={notice.includes('скопирован') ? 'success' : 'warn'}>{notice}</p>
+            )}
           </Dialog>
         )
       )}
