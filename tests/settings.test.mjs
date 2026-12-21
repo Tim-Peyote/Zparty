@@ -150,7 +150,7 @@ test('settings, local audio checks, keyboard selection and feedback', { timeout:
   await p.keyboard.press('Escape')
   await p.keyboard.press('Escape')
   await click('Настройки')
-  for (const name of ['Голос и звук', 'Камера', 'Трансляция', 'Пати', 'Звуки', 'Оформление']) {
+  for (const name of ['Голос и звук', 'Камера', 'Трансляция', 'Пати', 'Звуки', 'Оформление', 'Сервер']) {
     await p.locator('.preferences nav').getByRole('button', { name, exact: true }).click()
     assert.ok(await p.locator('.prefBody').evaluate((el) => el.scrollWidth <= el.clientWidth + 1), name)
   }

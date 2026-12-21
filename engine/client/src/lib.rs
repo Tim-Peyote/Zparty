@@ -1,6 +1,7 @@
 mod call;
 mod capture;
 mod codec;
+mod connection;
 mod directory;
 mod feedback;
 mod media;

@@ -50,7 +50,31 @@ try {
       return dest.stream
     }
   })
-  await page.goto(process.env.ZPARTY_TEST_URL)
+  const invite = new URL(process.env.ZPARTY_TEST_URL)
+  if (process.env.ZPARTY_STATIC_URL) {
+    const site = new URL(process.env.ZPARTY_STATIC_URL)
+    await page.goto(site.href)
+    await click('Настройки')
+    await click('Сервер')
+    const address = page.getByLabel('Сервер ZParty')
+    await address.fill('ws://example.org/ws')
+    await click('Сохранить')
+    await page.getByRole('alert').filter({ hasText: 'wss://' }).waitFor()
+    await address.fill('ws://' + invite.host)
+    await click('Сохранить')
+    await page.locator('.preferences').waitFor({ state: 'detached' })
+    await page.reload()
+    await click('Настройки')
+    await click('Сервер')
+    if ((await address.inputValue()) !== 'ws://' + invite.host + '/ws')
+      throw Error('Endpoint not retained')
+    await click('Отмена')
+    site.hash = invite.hash
+    await page.goto(site.href)
+    await page.reload()
+  } else {
+    await page.goto(invite.href)
+  }
   await page.getByLabel('Пароль комнаты').fill('studio-21')
   await click('Войти')
   await page.locator('.roomName').filter({ hasText: 'Сцена' }).waitFor()

@@ -1,5 +1,5 @@
 import { invoke } from '@tauri-apps/api/core'
-import { BrowserRoom } from './generated/zparty_client'
+import { BrowserRoom, connection_endpoint } from './generated/zparty_client'
 import type { User } from './identity'
 import { native } from './native'
 
@@ -33,7 +33,13 @@ export async function authority<P>(session: string): Promise<Authority<P>> {
 
 // Self-hosted builds can use a separate wss endpoint. Static Pages hosts run
 // the same room authority locally and use the existing signalling transport.
-export const endpoint: string =
+const configured: string =
   import.meta.env.VITE_SIGNAL_URL ||
   (!native && document.querySelector<HTMLMetaElement>('meta[name="zparty-ws"]')?.content) ||
   ''
+
+export const selectableServer = !native && !configured
+export function selectedServer() {
+  return selectableServer ? connection_endpoint() : ''
+}
+export const endpoint = () => configured || selectedServer()

@@ -1,6 +1,7 @@
 import clientUrl from './generated/zparty_client_bg.wasm?url'
 import startClient, { RoomForm, invite_code, Activity as VoiceDetector } from './generated/zparty_client'
 import { Tooltips } from './Tooltips'
+import { selectableServer } from './room-engine'
 import { Settings } from './Settings'
 import { Choice, audioOptions, systemDevice, useDevices } from './Choice'
 import { sounds, useFeedback } from './feedback'
@@ -1196,6 +1197,11 @@ function App() {
               />
             ) : modal === 'invite' && room ? (
               <div className="inviteBody">
+                {selectableServer && session.current?.server && (
+                  <small style={{ overflowWrap: 'anywhere' }}>
+                    Перед входом выберите в настройках «Сервер» и укажите {session.current.server}
+                  </small>
+                )}
                 <small>
                   Отправьте ссылку друзьям или попросите их нажать «Войти по коду». Приглашение действует
                   до конца звонка.

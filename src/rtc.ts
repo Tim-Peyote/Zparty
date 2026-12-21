@@ -56,9 +56,7 @@ const clip = (value: unknown, max: number) =>
   typeof value === 'string' ? value.trim().slice(0, max) : ''
 const config: RTCConfiguration = import.meta.env.VITE_TEST_PEER_PORT
   ? { iceServers: [] }
-  : endpoint
-    ? { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] }
-    : util.defaultConfig
+  : util.defaultConfig
 const localPort = import.meta.env.VITE_TEST_PEER_PORT
 const options: PeerOptions = {
   config,
@@ -76,7 +74,7 @@ class Link {
     public id: string,
     offerer: boolean,
   ) {
-    this.media = new MediaLink(config, offerer)
+    this.media = new MediaLink(room.ice, offerer)
     this.pc = this.media.connection()
     this.pc.onicecandidate = (e) => {
       if (e.candidate) this.signal({ ice: e.candidate.toJSON() })
@@ -129,6 +127,15 @@ class Link {
 }
 
 export class Session {
+  readonly server = endpoint()
+  readonly ice: RTCConfiguration = !this.server
+    ? config
+    : {
+        iceServers:
+          import.meta.env.VITE_TEST_PEER_PORT || this.server.startsWith('ws:')
+            ? []
+            : [{ urls: 'stun:stun.l.google.com:19302' }],
+      }
   readonly call = new CallState()
   private core?: Authority<Packet>
   private socket?: WebSocket
@@ -191,7 +198,7 @@ export class Session {
         ),
       20000,
     )
-    if (endpoint) return this.openServer()
+    if (this.server) return this.openServer()
     if (this.host) this.core = await authority<Packet>(this.hostId)
     if (this.closed) return
     const peer = (this.peer = new Peer(this.id, options))
@@ -251,7 +258,7 @@ export class Session {
     if (this.socket?.readyState === WebSocket.OPEN) this.socket.send(JSON.stringify(p))
   }
   private openServer() {
-    const url = new URL(endpoint, location.href)
+    const url = new URL(this.server, location.href)
     if (url.protocol === 'http:') url.protocol = 'ws:'
     if (url.protocol === 'https:') url.protocol = 'wss:'
     const ws = (this.socket = new WebSocket(url))

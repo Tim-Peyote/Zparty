@@ -11,6 +11,7 @@ import {
   Play,
   Square,
   Sun,
+  Server,
   Video,
   X,
 } from 'lucide-react'
@@ -18,7 +19,8 @@ import { Choice, DeviceAccess, audioOptions, useDevices, systemDevice } from './
 import { VideoQuality } from './Screen'
 import { VoiceSettings } from './Voice'
 import { sounds, type Cue } from './feedback'
-import { capture_device } from './generated/zparty_client'
+import { selectedServer, selectableServer } from './room-engine'
+import { capture_device, use_endpoint } from './generated/zparty_client'
 import { type Preferences } from './media'
 
 const pages = [
@@ -28,6 +30,7 @@ const pages = [
   ['music', 'Пати', AudioLines],
   ['sounds', 'Звуки', Bell],
   ['appearance', 'Оформление', Palette],
+  ['server', 'Сервер', Server],
 ] as const
 type Page = (typeof pages)[number][0]
 function Slider({
@@ -120,6 +123,8 @@ export function Settings({
   testing: (on: boolean) => void
 }) {
   const [p, set] = useState(prefs)
+  const [initialServer] = useState(selectedServer)
+  const [server, setServer] = useState(initialServer)
   const [page, go] = useState<Page>('voice')
   const [night, choose] = useState(dark)
   const [test, preview] = useState<MediaStream>()
@@ -252,6 +257,16 @@ export function Settings({
       className="preferences"
       onSubmit={(e) => {
         e.preventDefault()
+        if (selectableServer && initialServer !== server) {
+          try {
+            use_endpoint(server)
+          } catch (reason) {
+            stop()
+            go('server')
+            report(typeof reason === 'string' ? reason : 'Не удалось сохранить адрес в этой вкладке')
+            return
+          }
+        }
         stop()
         theme(night)
         save(p)
@@ -261,22 +276,24 @@ export function Settings({
       <audio ref={soundTest} hidden />
       <nav aria-label="Настройки приложения">
         <h2>Настройки</h2>
-        {pages.map(([key, title, Icon]) => (
-          <button
-            type="button"
-            key={key}
-            aria-current={page === key ? 'page' : undefined}
-            onClick={() => {
-              if (page !== key) {
-                stop()
-                go(key)
-              }
-            }}
-          >
-            <Icon />
-            {title}
-          </button>
-        ))}
+        {pages
+          .filter(([key]) => key !== 'server' || selectableServer)
+          .map(([key, title, Icon]) => (
+            <button
+              type="button"
+              key={key}
+              aria-current={page === key ? 'page' : undefined}
+              onClick={() => {
+                if (page !== key) {
+                  stop()
+                  go(key)
+                }
+              }}
+            >
+              <Icon />
+              {title}
+            </button>
+          ))}
       </nav>
       <section className="prefPage">
         <div className="prefTop">
@@ -286,6 +303,41 @@ export function Settings({
           </button>
         </div>
         <div key={page} className="prefBody">
+          {page === 'server' && (
+            <>
+              <label>
+                Сервер ZParty
+                <input
+                  value={server}
+                  maxLength={512}
+                  placeholder="По умолчанию · PeerJS"
+                  autoComplete="off"
+                  spellCheck={false}
+                  onChange={(e) => {
+                    setServer(e.target.value)
+                    report('')
+                  }}
+                />
+              </label>
+              <small>
+                Для входа в комнату ZParty Native укажите тот же адрес wss://, что и в приложении.
+                Выбирайте доверенный сервер — через него проходит чат.
+              </small>
+              <small>Адрес действует в этой вкладке со следующего входа в комнату.</small>
+              {server && (
+                <button
+                  type="button"
+                  className="cancel"
+                  onClick={() => {
+                    setServer('')
+                    report('')
+                  }}
+                >
+                  Вернуть PeerJS
+                </button>
+              )}
+            </>
+          )}
           {page === 'voice' && (
             <>
               <div className="deviceGrid">
