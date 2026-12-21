@@ -91,10 +91,13 @@ fn preview(dir: &std::path::Path) -> anyhow::Result<()> {
     std::fs::create_dir_all(dir)?;
     for (name, width, height) in [
         ("home", 1180., 760.),
+        ("registration", 1180., 760.),
         ("alone", 1180., 760.),
         ("narrow", 880., 590.),
         ("settings", 1180., 760.),
         ("call", 1180., 760.),
+        ("emoji", 880., 590.),
+        ("invite", 1180., 760.),
         ("screen", 880., 590.),
         ("screen-wide", 1180., 760.),
         ("light", 1180., 760.),

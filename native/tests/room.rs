@@ -53,7 +53,7 @@ async fn password_chat_and_owner_exit() {
         .unwrap();
     next(
         &host,
-        |e| matches!(e,Event::Chat{author,body} if author=="Маша" && body=="Привет!"),
+        |e| matches!(e,Event::Chat{author,body,..} if author=="Маша" && body=="Привет!"),
     )
     .await;
     host.commands.send(Command::Leave).await.unwrap();

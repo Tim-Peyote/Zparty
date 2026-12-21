@@ -12,6 +12,13 @@ gpui-kit-assets = { version = "=1.1.0", features=["bundled"] }
 crossbeam-queue = "0.3"
 nnnoiseless = {version = "0.5", default-features=false}
 anyhow = "1"
+uuid = {version="1",features=["v4"]}
+aes-gcm = "0.10"
+zeroize = "1"
+tempfile = "3"
+rand_core = {version="0.6",features=["getrandom"]}
+reqwest = {version="0.12",default-features=false,features=["rustls-tls","blocking","json"]}
+emojis = "0.8"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "macros","time","net"] }
@@ -33,7 +40,7 @@ gpui-component = "=1.1.0"
 directories = "6"
 openh264 = { version = "0.9.10", features = ["source"] }
 xcap = { version = "0.10.2", default-features = false }
-image = { version = "0.25", default-features = false }
+image = { version = "0.25", default-features = false,features=["jpeg","png","webp","gif"] }
 nokhwa = { version = "0.10.11", features = ["input-avfoundation", "input-msmf"] }
 
 [profile.dev]

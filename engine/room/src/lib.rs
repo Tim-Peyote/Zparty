@@ -225,5 +225,6 @@ mod tests;
 
 pub mod call;
 pub mod directory;
+pub mod feedback;
 pub mod gallery;
 pub mod sdp;

@@ -30,6 +30,8 @@ jobs:
       - run: rustup update stable --no-self-update && rustup default stable && rustup target add ${{ matrix.target }}
         shell: bash
       - run: cargo build --release --locked --manifest-path native/Cargo.toml --target ${{ matrix.target }}
+        env:
+          VITE_GIPHY_API_KEY: ${{ secrets.VITE_GIPHY_API_KEY }}
       - run: cargo test --release --locked --manifest-path native/Cargo.toml --target ${{ matrix.target }}
       - if: runner.os == 'macOS'
         run: bash native/packaging/mac.sh native/target/${{ matrix.target }}/release/zparty-native ${{ matrix.arch }}
@@ -57,6 +59,6 @@ jobs:
       - run: |
           cd out
           sha256sum *.exe *.dmg > SHA256SUMS.txt
-          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --prerelease --title "ZParty Native · $GITHUB_REF_NAME" --notes "Rust + GPUI preview. Screen and window sharing, optional loopback audio, voice, camera, stereo broadcasts and chat. Localhost by default. Use a shared ZParty WSS server for other devices. Unsigned Windows executable and unnotarized Mac builds." *.exe *.dmg SHA256SUMS.txt
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --prerelease --title "ZParty Native · $GITHUB_REF_NAME" --notes "Rust + GPUI preview. Screen and window sharing, optional loopback audio, voice, camera, stereo broadcasts and chat. PeerJS by default. Optional self-hosted signalling. Unsigned Windows executable and unnotarized Mac builds." *.exe *.dmg SHA256SUMS.txt
         env:
           GH_TOKEN: ${{ github.token }}

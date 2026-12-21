@@ -1,11 +1,11 @@
 use crate::{
     audio::{self, Frame, Input, Mixer, Slot},
-    protocol::{self, Handshake, Join, random_code},
+    protocol::{Handshake, Join, random_code},
     rtc::Peer,
     video::{self, Broadcast, Packet, Share},
 };
-use anyhow::{Context, Result, bail};
-use futures_util::{SinkExt, StreamExt};
+use anyhow::{Result, bail};
+
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
@@ -20,13 +20,19 @@ use tokio::{
     sync::mpsc,
     time::{sleep, timeout},
 };
-use tokio_tungstenite::{connect_async, tungstenite::Message};
+
 use zparty_room::call::CallState;
 
-#[derive(Clone, Deserialize, Debug)]
+#[derive(Clone, Deserialize, Debug, Default)]
 pub struct Member {
     pub id: String,
     pub name: String,
+    #[serde(default)]
+    pub color: String,
+    #[serde(default)]
+    pub avatar: String,
+    #[serde(default)]
+    pub login: String,
     pub active: Vec<String>,
     pub streams: HashMap<String, String>,
 }
@@ -46,6 +52,8 @@ pub enum Event {
     Chat {
         author: String,
         body: String,
+        gif: Option<String>,
+        mine: bool,
     },
     Status {
         mic: bool,
@@ -61,6 +69,9 @@ pub enum Event {
 }
 pub enum Command {
     Chat(String),
+    Cue(&'static str, u8),
+    Gif(crate::gifs::Gif),
+    Profile(Option<crate::identity::Identity>, String),
     Input {
         music: bool,
         device: Option<String>,
@@ -85,6 +96,13 @@ pub struct Connection {
     pub events: async_channel::Receiver<Event>,
 }
 pub fn connect(options: Join, processing: u8) -> Connection {
+    connect_signed(options, processing, None)
+}
+pub fn connect_signed(
+    options: Join,
+    processing: u8,
+    identity: Option<crate::identity::Identity>,
+) -> Connection {
     let (commands, rx) = mpsc::channel(64);
     let (tx, events) = async_channel::bounded(256);
     let (screen_tx, pictures) = async_channel::bounded(1);
@@ -93,7 +111,7 @@ pub fn connect(options: Join, processing: u8) -> Connection {
             .enable_all()
             .build()
             .map_err(anyhow::Error::from)
-            .and_then(|rt| rt.block_on(run(options, processing, rx, &tx, screen_tx)));
+            .and_then(|rt| rt.block_on(run(options, processing, rx, &tx, screen_tx, identity)));
         if let Err(e) = result {
             let _ = tx.send_blocking(Event::Closed(e.to_string()));
         }
@@ -116,6 +134,7 @@ struct Call {
     generation: [u64; 3],
     token: Option<String>,
     mixer: Mixer,
+    cue: Option<audio::Pcm>,
     output: Option<cpal::Stream>,
     output_name: String,
     rtc: mpsc::Sender<Value>,
@@ -150,10 +169,7 @@ impl Call {
                 let system = screen.is_some() && m.live("system");
                 *peer.selection.lock().unwrap() = screen;
                 *peer.camera_key.lock().unwrap() = m.live("camera").then(|| m.id.clone());
-                peer.listen.store(
-                    voice | (u8::from(listen) << 1) | (u8::from(system) << 2),
-                    Ordering::Release,
-                );
+                peer.select_audio(voice | (u8::from(listen) << 1) | (u8::from(system) << 2));
             }
         }
     }
@@ -223,6 +239,9 @@ impl Call {
     ) -> Result<Value> {
         let index = slot as usize;
         let seq = self.generation[index] + 1;
+        if name.is_some() && slot != Slot::Mic {
+            self.cue = None;
+        }
         let input = if let Some(name) = name {
             let label = audio::input_name(&name)?;
             if self
@@ -287,12 +306,13 @@ async fn run(
     mut commands: mpsc::Receiver<Command>,
     events: &async_channel::Sender<Event>,
     pictures: video::Sink,
+    identity: Option<crate::identity::Identity>,
 ) -> Result<()> {
-    let url = protocol::endpoint(&join.endpoint)?;
-    let local = url.scheme() == "ws";
+    let endpoint = join.endpoint.clone();
+    let local = endpoint.starts_with("ws:") || cfg!(test) && endpoint.starts_with("peer-test:");
     // The local broker lives only for the lifetime of the hosting client.
     // Never open a LAN listener or choose a fallback for a remote endpoint.
-    if join.code.is_none() && url.as_str() == "ws://127.0.0.1:8787/ws" {
+    if join.code.is_none() && endpoint == "ws://127.0.0.1:8787/ws" {
         match tokio::net::TcpListener::bind("127.0.0.1:8787").await {
             Ok(listener) => {
                 tokio::spawn(zparty_server::serve(listener, None));
@@ -301,11 +321,8 @@ async fn run(
             Err(e) => return Err(e.into()),
         }
     }
-    let mut handshake = Handshake::new(join)?;
-    let (mut socket, _) = tokio::select! {
-        result=timeout(Duration::from_secs(10),connect_async(url.as_str()))=>result.context("Сервер не ответил")?.context("Нет соединения с сервером")?,
-        _=commands.recv()=>return Ok(()),
-    };
+    let mut handshake = Handshake::new(join, identity)?;
+    let mut transport = crate::transport::Transport::start(endpoint, &handshake);
     let (rtc_tx, mut rtc) = mpsc::channel(512);
     let (audio_tx, mut audio) = mpsc::channel(8);
     let (video_tx, mut packets) = mpsc::channel(3);
@@ -321,6 +338,7 @@ async fn run(
         generation: [0, 0, 0],
         token: None,
         mixer: Mixer::default(),
+        cue: None,
         output: None,
         output_name: String::new(),
         rtc: rtc_tx,
@@ -332,8 +350,7 @@ async fn run(
     tokio::pin!(deadline);
     macro_rules! send {
         ($p:expr) => {{
-            let msg = Message::Text($p.to_string().into());
-            timeout(Duration::from_secs(5), socket.send(msg)).await??;
+            timeout(Duration::from_secs(5), transport.tx.send($p)).await??;
         }};
     }
     macro_rules! emit {($e:expr)=>{events.try_send($e).map_err(|_|anyhow::anyhow!("Потеряно соединение с клиентом"))?}}
@@ -352,6 +369,19 @@ async fn run(
                 }
                 Some(Command::Processing(mode))=>options.store(mode,Ordering::Relaxed),
                 _ if !handshake.joined=>continue,
+                Some(Command::Cue(cue,level))=>{
+                    if cfg!(test)||level==0||call.sources[1].is_some()||call.sources[2].is_some()||call.mixer.1.load(Ordering::Acquire){continue}
+                    if call.output.is_none(){call.output=call.mixer.open(&call.output_name).ok();}
+                    if call.output.is_some(){
+                        let samples=zparty_room::feedback::synthesize(cue,48000.);
+                        let pcm=call.mixer.queue(samples.len().max(1));
+                        for sample in samples{let _=pcm.push([sample*0.0045*f32::from(level.min(100));2]);}
+                        call.cue=Some(pcm);
+                    }
+                }
+                Some(Command::Profile(user,name))=>{let badge=handshake.update_profile(user,&name)?;send!(badge);}
+                Some(Command::Gif(g)) if crate::gifs::valid(&g.id)=>{send!(json!({"type":"chat","body":g.title,"gif":g.id}));}
+                Some(Command::Gif(_))=>{}
                 Some(Command::Chat(body))=>{send!(json!({"type":"chat","body":body}));}
                 Some(Command::Input{music,device})=>{
                     match call.capture(if music{Slot::Party}else{Slot::Mic},device,options.clone(),audio_tx.clone()){
@@ -435,15 +465,8 @@ async fn run(
                     if frame.slot.sends_to(call.state.mask(id)) {let _=peer.send(&frame).await;}
                 }
             },
-            msg=socket.next()=>{
-                let Some(msg)=msg else{bail!("Соединение прервано")};
-                let data=match msg?{
-                    Message::Text(text)=>text,
-                    Message::Close(_)=>bail!("Комната закрыта"),
-                    Message::Ping(_)=>{socket.flush().await?;continue}
-                    _=>continue
-                };
-                let p:Value=serde_json::from_str(&data)?;
+            msg=transport.rx.recv()=>{
+                let Some(p)=msg else{return transport.ended().await;};
                 let was_joined=handshake.joined;
                 if let Some(reply)=handshake.handle(&p)?{send!(reply);}
                 if !was_joined && handshake.joined{
@@ -463,7 +486,7 @@ async fn run(
                     }
                     "chat"=>{
                         if let Some(author)=call.members.iter().find(|m|p["author"]==m.id){
-                            emit!(Event::Chat{author:author.name.clone(),body:p["body"].as_str().unwrap_or_default().into()});
+                            emit!(Event::Chat{author:author.name.clone(),mine:author.id==call.me,gif:p["gif"].as_str().filter(|id|crate::gifs::valid(id)).map(str::to_owned),body:p["body"].as_str().unwrap_or_default().into()});
                         }
                     }
                     "subscribe" if call.state.subscribe(from,p["slot"].as_str().unwrap_or_default(),p["token"].as_str().unwrap_or_default(),p["enabled"]==true)=>{
@@ -490,7 +513,7 @@ async fn run(
     for (_, peer) in call.peers {
         peer.close().await;
     }
-    let _ = socket.close(None).await;
+    drop(transport.tx);
     Ok(())
 }
 
@@ -522,6 +545,74 @@ mod interop {
             }
         }
     }
+    fn peer_endpoint() -> String {
+        std::env::var("VITE_TEST_PEER_PORT")
+            .map(|p| format!("peer-test:ws://127.0.0.1:{p}/peerjs"))
+            .unwrap_or_default()
+    }
+    #[tokio::test]
+    #[ignore = "run via node native/tests/peer.mjs"]
+    async fn native_to_browser() {
+        let code = std::env::var("ZPARTY_PEER_CODE").unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let signed = crate::identity::Identity::register(
+            dir.path(),
+            "rustplayer".into(),
+            "studio-secret",
+            crate::identity::Profile::guest("Артём"),
+        )
+        .unwrap();
+        for wrong in [true, false] {
+            let native = connect_signed(
+                Join {
+                    endpoint: peer_endpoint(),
+                    code: Some(code.clone()),
+                    title: String::new(),
+                    name: "Артём".into(),
+                    password: if wrong { "wrong" } else { "studio-21" }.into(),
+                },
+                0,
+                Some(signed.clone()),
+            );
+            timeout(Duration::from_secs(24), async {
+                loop {
+                    match native.events.recv().await.unwrap() {
+                        Event::Closed(s) if wrong && s.contains("пароль") => break,
+                        Event::Closed(s) => panic!("{s}"),
+                        Event::Ready { title, .. } => {
+                            assert!(!wrong);
+                            assert_eq!(title, "Сцена");
+                            native
+                                .commands
+                                .send(Command::Chat("Привет из Rust 🎸".into()))
+                                .await
+                                .unwrap();
+                        }
+                        Event::Chat {
+                            gif: Some(id),
+                            mine: false,
+                            ..
+                        } if id == "JIX9t2j0ZTN9S" => {
+                            native
+                                .commands
+                                .send(Command::Gif(crate::gifs::Gif {
+                                    id,
+                                    title: "Из Rust".into(),
+                                }))
+                                .await
+                                .unwrap();
+                        }
+                        Event::Chat { body, .. } if body == "Ответ из браузера" => {
+                            break;
+                        }
+                        _ => {}
+                    }
+                }
+            })
+            .await
+            .unwrap();
+        }
+    }
     #[tokio::test]
     #[ignore = "requires npm run build and Chrome or Playwright Chromium"]
     async fn browser_to_native() {
@@ -533,7 +624,11 @@ mod interop {
         let server = tokio::spawn(zparty_server::serve(listener, Some(root.join("dist"))));
         let native = connect(
             Join {
-                endpoint: format!("ws://{addr}/ws"),
+                endpoint: if std::env::var_os("ZPARTY_PEER_SITE").is_some() {
+                    peer_endpoint()
+                } else {
+                    format!("ws://{addr}/ws")
+                },
                 title: "Сцена".into(),
                 name: "Артём".into(),
                 password: "studio-21".into(),
@@ -541,13 +636,14 @@ mod interop {
             },
             0,
         );
+        let ready = native.events.recv().await.unwrap();
         let Event::Ready {
             code,
             id: native_id,
             ..
-        } = native.events.recv().await.unwrap()
+        } = ready
         else {
-            panic!("Host failed")
+            panic!("Host failed: {ready:?}")
         };
         let browser = tokio::task::spawn_blocking(move || {
             std::process::Command::new("node")

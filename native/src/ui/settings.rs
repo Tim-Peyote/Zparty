@@ -7,14 +7,16 @@ pub(super) enum Tab {
     Camera,
     Video,
     Party,
+    Effects,
     Appearance,
     Server,
 }
-const TABS: [(Tab, &str, &str); 6] = [
+const TABS: [(Tab, &str, &str); 7] = [
     (Tab::Voice, "mic", "Голос и звук"),
     (Tab::Camera, "video", "Камера"),
     (Tab::Video, "monitor-up", "Трансляция"),
     (Tab::Party, "audio-lines", "Пати"),
+    (Tab::Effects, "bell", "Уведомления"),
     (Tab::Appearance, "palette", "Оформление"),
     (Tab::Server, "server", "Сервер"),
 ];
@@ -49,6 +51,7 @@ pub(super) struct Editor {
     pub test: Option<zparty_native::MicPreview>,
     peak: u8,
     volume: Entity<SliderState>,
+    effects: Entity<SliderState>,
 }
 impl Editor {
     pub(super) fn new(prefs: &Prefs, cx: &mut Context<Party>) -> Self {
@@ -65,7 +68,24 @@ impl Editor {
             cx.notify();
         })
         .detach();
+        let effects = cx.new(|_| {
+            SliderState::new()
+                .min(0.)
+                .max(100.)
+                .step(1.)
+                .default_value(prefs.effect_volume as f32)
+        });
+        cx.subscribe(&effects, |v, _, ev: &SliderEvent, cx| {
+            let (SliderEvent::Change(val) | SliderEvent::Release(val)) = ev;
+            v.settings.draft.effect_volume = val.end().round() as u8;
+            if matches!(ev, SliderEvent::Release(_)) {
+                v.send(Command::Cue("saved", v.settings.draft.effect_volume));
+            }
+            cx.notify();
+        })
+        .detach();
         Self {
+            effects,
             tab: Tab::Voice,
             menu: None,
             draft: prefs.clone(),
@@ -85,6 +105,9 @@ impl Party {
         e.test = None;
         e.outputs = zparty_native::outputs();
         e.draft = self.prefs.clone();
+        e.effects.update(cx, |s, cx| {
+            s.set_value(self.prefs.effect_volume as f32, w, cx)
+        });
         e.volume
             .update(cx, |s, cx| s.set_value(self.volume as f32, w, cx));
     }
@@ -93,8 +116,14 @@ impl Party {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) -> anyhow::Result<()> {
-        let endpoint = protocol::endpoint(&self.server.read(cx).value())
-            .inspect_err(|_| self.settings.tab = Tab::Server)?;
+        let value = self.server.read(cx).value();
+        let endpoint = if value.trim().is_empty() {
+            String::new()
+        } else {
+            protocol::endpoint(value.trim())
+                .inspect_err(|_| self.settings.tab = Tab::Server)?
+                .to_string()
+        };
         let mut next = self.settings.draft.clone();
         next.server = endpoint.to_string();
         self.settings.test = None;
@@ -300,8 +329,13 @@ impl Party {
                 .child(label("Настройки применяются к следующему показу экрана или окна.")),
             Tab::Party=>content.child("Стереовход").child(label("Выбранный вход будет первым в списке «Пати». Передача начнётся только при выборе источника в комнате."))
                 .children(std::iter::once(String::new()).chain(self.devices.iter().cloned()).enumerate().map(|(i,name)|self.button(format!("party-{i}"),if name==d.party{"check"}else{"audio-lines"},if name.is_empty(){"Без предпочтений"}else{&name},if name==d.party{GREEN}else{FG},Action::Edit(Edit::Party(name.clone())),cx).justify_start())),
+            Tab::Effects=>content.child(row().justify_between().child("Громкость уведомлений").child(format!("{}%",d.effect_volume)))
+                .child(Slider::new(&e.effects).bg(paint(GREEN)).text_color(paint(GREEN)).accessibility_label("Громкость уведомлений"))
+                .child(label("При 0% звуки выключены. Во время передачи стереовхода или системного звука уведомления автоматически отключаются.")),
             Tab::Appearance=>content.child("Тема").child(row().children([(false,"Тёмная","moon"),(true,"Светлая","sun")].map(|(light,text,symbol)| self.button(text,symbol,text,if d.light==light{GREEN}else{FG},Action::Edit(Edit::Light(light)),cx).flex_1()))),
-            Tab::Server=>content.child("Адрес сервера").child(Input::new(&self.server)).child(label("Для подключения с разных устройств укажите один и тот же адрес wss://…/ws. Изменение вступит в силу при следующем подключении.")),
+            Tab::Server=>content.child("Сервер комнаты").child(Input::new(&self.server))
+                .child(row().child(self.button("cloud","","PeerJS",FG,Action::Endpoint(false),cx)).child(self.button("local","server","Локальный сервер",FG,Action::Endpoint(true),cx)))
+                .child(label("Оставьте поле пустым для комнат с сайта ZParty. Для своего сервера укажите одинаковый адрес wss://…/ws у всех участников. Изменения применятся при следующем подключении.")),
         };
         let height = (f32::from(window.viewport_size().height) - 64.).min(696.);
         row()

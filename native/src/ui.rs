@@ -1,3 +1,5 @@
+mod account;
+mod chat;
 mod layout;
 mod settings;
 mod sharing;
@@ -32,11 +34,15 @@ enum Panel {
     Settings,
     Party,
     Screen,
+    Account,
+    Invite,
 }
 #[derive(Clone)]
 enum Action {
     Open(Panel),
-    Settings(settings::Tab),
+    Endpoint(bool),
+    Account(account::Edit),
+    Link,
     Edit(settings::Edit),
     Channel(String),
     Delete(String),
@@ -48,6 +54,7 @@ enum Action {
     Camera,
     Deaf,
     Collapse,
+    BroadcastPage(usize),
     Focus(Option<String>),
     QuickMic,
     QuickOutput,
@@ -61,6 +68,7 @@ enum Action {
     Rate(u32),
     System(Option<String>),
     Chat,
+    Media(chat::Edit),
     Play(String),
     Listen(String, String),
     Send,
@@ -81,6 +89,7 @@ struct Prefs {
     light: bool,
     party: String,
     volume: u8,
+    effect_volume: u8,
     height: u32,
     fps: u32,
 }
@@ -88,7 +97,7 @@ impl Default for Prefs {
     fn default() -> Self {
         Self {
             name: "Гость".into(),
-            server: std::env::var("ZPARTY_SIGNAL_URL").unwrap_or_else(|_| LOCAL.into()),
+            server: std::env::var("ZPARTY_SIGNAL_URL").unwrap_or_default(),
             channels: vec![],
             mode: 2,
             device: String::new(),
@@ -97,6 +106,7 @@ impl Default for Prefs {
             light: false,
             party: String::new(),
             volume: 100,
+            effect_volume: 38,
             height: 1080,
             fps: 30,
         }
@@ -152,6 +162,8 @@ fn field(
 }
 pub struct Party {
     prefs: Prefs,
+    account: account::Account,
+    public_room: bool,
     settings: settings::Editor,
     art: layout::Art,
     collapsed: bool,
@@ -159,6 +171,7 @@ pub struct Party {
     volume: u8,
     focus: Option<String>,
     manual_grid: bool,
+    broadcast_page: usize,
     cam: bool,
     opening: bool,
     cam_generation: u64,
@@ -192,12 +205,14 @@ pub struct Party {
     me: String,
     room: String,
     members: Vec<Member>,
-    messages: Vec<(String, String)>,
+    messages: Vec<(String, String, Option<String>)>,
+    media: chat::Media,
     history: ScrollHandle,
     notice: String,
     mic: bool,
     music: bool,
     audience: usize,
+    cues: std::collections::HashMap<&'static str, std::time::Instant>,
     watching: Vec<String>,
 }
 impl Party {
@@ -208,7 +223,7 @@ impl Party {
             .unwrap_or_default();
         set_theme(prefs.light, w, cx);
         let name = field("Ваше имя", &prefs.name, false, w, cx);
-        let server = field("wss://…/ws", &prefs.server, false, w, cx);
+        let server = field("PeerJS по умолчанию", &prefs.server, false, w, cx);
         let invite = field("Код или ссылка", "", false, w, cx);
         let password = field("Необязательно", "", true, w, cx);
         let channel = field("Название канала", "", false, w, cx);
@@ -227,6 +242,8 @@ impl Party {
             .detach();
         }
         Self {
+            account: account::Account::new(w, cx),
+            public_room: false,
             settings: settings::Editor::new(&prefs, cx),
             volume: prefs.volume,
             height: prefs.height,
@@ -237,6 +254,7 @@ impl Party {
             deaf: false,
             focus: None,
             manual_grid: false,
+            broadcast_page: 0,
             cam: false,
             opening: false,
             cam_generation: 0,
@@ -269,11 +287,13 @@ impl Party {
             room: String::new(),
             members: vec![],
             messages: vec![],
+            media: chat::Media::new(w, cx),
             history: ScrollHandle::new(),
             notice: String::new(),
             mic: false,
             music: false,
             audience: 0,
+            cues: Default::default(),
             watching: vec![],
         }
     }
@@ -298,6 +318,7 @@ impl Party {
         self.cam = false;
         self.focus = None;
         self.manual_grid = false;
+        self.broadcast_page = 0;
         self.preview_mic = None;
         self.want_mic = false;
         self.quick = 0;
@@ -306,6 +327,7 @@ impl Party {
         }
         self.members.clear();
         self.messages.clear();
+        self.media.reset();
         self.code.clear();
         self.me.clear();
         self.room.clear();
@@ -318,7 +340,31 @@ impl Party {
         self.viewers = 0;
         self.screens.clear();
     }
-    fn receive(&mut self, event: Notice) {
+    fn cue(&mut self, name: &'static str) {
+        if self.prefs.effect_volume == 0 || self.deaf || self.music {
+            return;
+        }
+        let wait = match name {
+            "message" => 1500,
+            "arrive" | "depart" => 500,
+            _ => 50,
+        };
+        if self
+            .cues
+            .get(name)
+            .is_some_and(|t| t.elapsed().as_millis() < wait)
+        {
+            return;
+        }
+        if let Some(tx) = &self.tx
+            && tx
+                .try_send(Command::Cue(name, self.prefs.effect_volume))
+                .is_ok()
+        {
+            self.cues.insert(name, std::time::Instant::now());
+        }
+    }
+    fn receive(&mut self, event: Notice, cx: &mut Context<Self>) {
         match event {
             Notice::Ready { title, code, id } => {
                 self.room = title;
@@ -337,6 +383,7 @@ impl Party {
                 self.send(Command::Deaf(self.deaf));
                 self.send(Command::Volume(self.volume));
                 self.send(Command::Output(self.prefs.output.clone()));
+                self.cue("join");
                 self.notice.clear();
             }
             Notice::Roster(members) => {
@@ -347,13 +394,35 @@ impl Party {
                 {
                     self.focus = Some(String::new());
                 }
+                if !self.members.is_empty() && self.members.len() != members.len() {
+                    self.cue(if members.len() > self.members.len() {
+                        "arrive"
+                    } else {
+                        "depart"
+                    });
+                }
+                self.account.cache(&members);
                 self.members = members;
             }
-            Notice::Chat { author, body } => {
+            Notice::Chat {
+                author,
+                body,
+                gif,
+                mine,
+            } => {
+                self.cue(if mine { "sent" } else { "message" });
                 if self.messages.len() >= 500 {
                     self.messages.remove(0);
                 }
-                self.messages.push((author, body));
+                if !self.chat && !mine {
+                    self.media.unread += 1;
+                }
+                if let Some(id) = &gif
+                    && self.chat
+                {
+                    self.load_gif(id.clone(), false, cx);
+                }
+                self.messages.push((author, body, gif));
                 self.history.scroll_to_bottom();
             }
             Notice::Status {
@@ -365,6 +434,21 @@ impl Party {
                 viewers,
                 watching,
             } => {
+                if !music {
+                    if sharing != self.sharing {
+                        self.cue(if sharing { "live" } else { "stop" });
+                    } else if mic != self.mic {
+                        self.cue(if mic { "micOn" } else { "micOff" });
+                    } else if camera != self.cam {
+                        self.cue(if camera { "cameraOn" } else { "cameraOff" });
+                    } else if watching.len() != self.watching.len() {
+                        self.cue(if watching.len() > self.watching.len() {
+                            "listen"
+                        } else {
+                            "quiet"
+                        });
+                    }
+                }
                 self.mic = mic;
                 self.music = music;
                 self.audience = audience;
@@ -373,7 +457,10 @@ impl Party {
                 self.viewers = viewers;
                 self.watching = watching;
             }
-            Notice::Notice(s) => self.notice = s,
+            Notice::Notice(s) => {
+                self.cue("error");
+                self.notice = s;
+            }
             Notice::Closed(s) => {
                 self.reset();
                 self.notice = s;
@@ -425,7 +512,8 @@ impl Party {
         self.save();
         self.want_mic = self.preview_mic.take().is_some();
         self.quick = 0;
-        let connection = session::connect(
+        self.public_room = self.prefs.server.is_empty();
+        let connection = session::connect_signed(
             Join {
                 endpoint: self.prefs.server.clone(),
                 title: self.selected.clone(),
@@ -434,6 +522,7 @@ impl Party {
                 password,
             },
             self.prefs.mode,
+            self.account.user.clone(),
         );
         self.tx = Some(connection.commands);
         self.generation += 1;
@@ -486,7 +575,7 @@ impl Party {
                         if view.generation != generation {
                             return false;
                         }
-                        view.receive(event);
+                        view.receive(event, cx);
                         view.cameras.retain(|id, img| {
                             let keep = if id == ":local" {
                                 view.cam || view.local_cam.is_some() || view.opening
@@ -530,14 +619,28 @@ impl Party {
         ) {
             self.quick = 0;
         }
+        if !matches!(act, Action::Media(_)) {
+            self.media.close();
+        }
         match act {
+            Action::Media(e) => self.edit_media(e, w, cx),
             Action::Choose(step) => self.choose(step, cx),
             Action::Dismiss => {}
             Action::Edit(change) => self.edit_settings(change, cx),
-            Action::Settings(tab) => {
-                self.act(Action::Open(Panel::Settings), w, cx);
-                self.settings.tab = tab;
+            Action::Account(action) => self.edit_account(action, w, cx),
+            Action::Endpoint(local) => self.server.update(cx, |v, cx| {
+                v.set_value(if local { LOCAL } else { "" }, w, cx)
+            }),
+            Action::Link if self.public_room => {
+                cx.write_to_clipboard(ClipboardItem::new_string(format!(
+                    "https://tim-peyote.github.io/Zparty/#{}",
+                    self.code
+                )));
+                self.notice = "Ссылка скопирована".into();
+                self.cue("saved");
             }
+            Action::Link => {}
+            Action::BroadcastPage(page) => self.broadcast_page = page,
             Action::Collapse => self.collapsed = !self.collapsed,
             Action::Focus(id) => {
                 self.manual_grid = id.is_none();
@@ -567,6 +670,9 @@ impl Party {
                 if self.tx.is_some() && matches!(panel, Panel::Create | Panel::Join) {
                     self.notice = "Сначала выйдите из текущей комнаты".into();
                 } else {
+                    if panel == Panel::Account {
+                        self.account.start(&self.name.read(cx).value(), w, cx);
+                    }
                     self.panel = panel;
                     if matches!(panel, Panel::Party | Panel::Settings) {
                         self.devices = inputs();
@@ -602,6 +708,9 @@ impl Party {
                 }
             }
             Action::Close => {
+                if self.panel == Panel::Account {
+                    self.account.cancel(w, cx);
+                }
                 self.chooser.clear();
                 self.settings.test = None;
                 self.panel = Panel::Home;
@@ -617,6 +726,9 @@ impl Party {
                 }
                 self.message.update(cx, |v, cx| v.set_value("", w, cx));
             }
+            Action::Submit if self.panel == Panel::Account => {
+                self.edit_account(account::Edit::Save, w, cx)
+            }
             Action::Submit => {
                 if let Err(e) = self.submit(w, cx) {
                     self.notice = e.to_string()
@@ -625,6 +737,7 @@ impl Party {
             Action::Copy => {
                 cx.write_to_clipboard(ClipboardItem::new_string(self.code.clone()));
                 self.notice = "Код скопирован".into();
+                self.cue("saved");
             }
             Action::Mic => self.toggle_mic(cx),
             Action::StopMusic => self.send(Command::Input {
@@ -645,7 +758,23 @@ impl Party {
                 self.system = d;
                 self.chooser.sound = false;
             }
-            Action::Chat => self.chat = !self.chat,
+            Action::Chat => {
+                self.chat = !self.chat;
+                if self.chat {
+                    self.media.unread = 0;
+                    let visible = self
+                        .messages
+                        .iter()
+                        .rev()
+                        .filter_map(|m| m.2.clone())
+                        .take(6)
+                        .collect::<Vec<_>>();
+                    for id in visible.into_iter().rev() {
+                        self.load_gif(id, false, cx);
+                    }
+                    self.history.scroll_to_bottom();
+                }
+            }
             Action::Share(source) => {
                 self.chooser.clear();
                 self.send(Command::Share(source.map(|source| Share {
@@ -661,7 +790,14 @@ impl Party {
             Action::Send => {
                 let text = self.message.read(cx).value().trim().to_owned();
                 if !text.is_empty() && !self.code.is_empty() {
-                    self.send(Command::Chat(text));
+                    if let Some(id) = zparty_native::gifs::link(&text) {
+                        self.send(Command::Gif(zparty_native::gifs::Gif {
+                            id,
+                            title: "GIF с GIPHY".into(),
+                        }));
+                    } else {
+                        self.send(Command::Chat(text));
+                    }
                     self.message.update(cx, |v, cx| v.set_value("", w, cx));
                 }
             }
@@ -763,6 +899,16 @@ impl Party {
     fn form(&self, compact: bool, cx: &Context<Self>) -> Div {
         let panel = self.panel;
         let (heading, submit) = match panel {
+            Panel::Account => (
+                if self.account.user.is_some() {
+                    "Профиль"
+                } else {
+                    "Аккаунт ZParty"
+                }
+                .into(),
+                "",
+            ),
+            Panel::Invite => ("Пригласить в комнату".into(), ""),
             Panel::Join => ("Войти по коду".to_owned(), "Войти"),
             Panel::Create => ("Новый канал".to_owned(), "Создать и войти"),
             Panel::Settings => unreachable!("dedicated settings dialog"),
@@ -805,6 +951,39 @@ impl Party {
             ));
         }
         match panel {
+            Panel::Account => return content.child(self.account_view(cx)),
+            Panel::Invite => {
+                return content
+                    .child(label("Код комнаты"))
+                    .child(
+                        row()
+                            .justify_between()
+                            .child(title(self.code.clone()))
+                            .child(self.button(
+                                "copy-code",
+                                "copy",
+                                "Скопировать",
+                                FG,
+                                Action::Copy,
+                                cx,
+                            )),
+                    )
+                    .when(self.public_room, |el| {
+                        el.child(self.button(
+                            "copy-link",
+                            "link",
+                            "Скопировать ссылку",
+                            BG,
+                            Action::Link,
+                            cx,
+                        ))
+                    })
+                    .child(label(if self.public_room {
+                        "Друг может открыть ссылку или выбрать «Войти по коду»."
+                    } else {
+                        "Укажите тот же сервер в настройках и выберите «Войти по коду»."
+                    }));
+            }
             Panel::Screen => return content.w(px(420.)).child(self.sharing_view(compact, cx)),
             Panel::Party => {
                 content = content
@@ -867,48 +1046,6 @@ impl Party {
             )
         })
     }
-    fn chat_view(&self, cx: &Context<Self>) -> Div {
-        col()
-            .flex_none()
-            .w(px(284.))
-            .h_full()
-            .border_l_1()
-            .border_color(paint(LINE))
-            .p_4()
-            .gap_3()
-            .child(row().justify_between().child(title("Чат")).child(self.tool(
-                "hide-chat",
-                "x",
-                "Закрыть чат",
-                DIM,
-                Action::Chat,
-                cx,
-            )))
-            .child(
-                col()
-                    .id("messages")
-                    .track_scroll(&self.history)
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .gap_3()
-                    .children(self.messages.iter().map(|(author, body)| {
-                        col()
-                            .flex_none()
-                            .gap_1()
-                            .child(label(author.clone()).text_color(paint(GREEN)))
-                            .child(body.clone())
-                    })),
-            )
-            .child(
-                row()
-                    .child(div().flex_1().min_w_0().child(Input::new(&self.message)))
-                    .child(
-                        self.button("send", "send-horizontal", "", FG, Action::Send, cx)
-                            .px_2(),
-                    ),
-            )
-    }
 }
 fn avatar(name: &str, size: f32, mine: bool) -> Div {
     row()
@@ -939,6 +1076,10 @@ impl Party {
             .update(cx, |field, cx| field.set_value("Гость", w, cx));
         view.server
             .update(cx, |field, cx| field.set_value(LOCAL, w, cx));
+        if page == "registration" {
+            view.panel = Panel::Account;
+            view.account.register = true;
+        }
         if page == "settings" {
             view.panel = Panel::Settings;
             view.devices = vec!["USB Audio".into(), "Loopback 1–2".into()];
@@ -954,6 +1095,8 @@ impl Party {
         if matches!(
             page,
             "call"
+                | "emoji"
+                | "invite"
                 | "alone"
                 | "screen"
                 | "screen-wide"
@@ -972,7 +1115,7 @@ impl Party {
                     id: "1".into(),
                     name: "Гость".into(),
                     active: vec![],
-                    streams: Default::default(),
+                    ..Default::default()
                 },
                 Member {
                     id: "2".into(),
@@ -982,9 +1125,11 @@ impl Party {
                         ("music".into(), "tone".into()),
                         ("screen".into(), "video".into()),
                     ]),
+                    ..Default::default()
                 },
             ];
-            view.messages.push(("Маша".into(), "Слышно гитару?".into()));
+            view.messages
+                .push(("Маша".into(), "Слышно гитару?".into(), None));
         }
         if matches!(page, "film" | "grid" | "stage" | "many") {
             view.video = Some(("2:screen:video".into(), view.art.fixture()));
@@ -996,9 +1141,21 @@ impl Party {
                     id: name.into(),
                     name: name.into(),
                     active: vec![],
-                    streams: Default::default(),
+                    ..Default::default()
                 });
             }
+        }
+        if page == "many" {
+            for member in view.members.iter_mut().skip(2).take(4) {
+                member.streams.insert("music".into(), "extra".into());
+            }
+        }
+        if page == "emoji" {
+            view.media.picker = chat::Picker::Emoji;
+        }
+        if page == "invite" {
+            view.public_room = true;
+            view.panel = Panel::Invite;
         }
         if page == "duo" {
             view.chat = false;

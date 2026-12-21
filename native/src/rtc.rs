@@ -1,4 +1,4 @@
-use crate::audio::{Frame, Mixer, Slot};
+use crate::audio::{Frame, Mixer, Pcm, Slot};
 use crate::video;
 use anyhow::{Result, ensure};
 use serde_json::{Value, json};
@@ -39,7 +39,8 @@ pub struct Peer {
     pub camera_key: video::Selection,
     pub selection: video::Selection,
     pending: Vec<RTCIceCandidateInit>,
-    pub listen: Arc<AtomicU8>,
+    listen: Arc<AtomicU8>,
+    queues: [Pcm; 3],
     offerer: bool,
 }
 fn audio_track(slot: &str) -> Arc<TrackLocalStaticSample> {
@@ -56,6 +57,16 @@ fn audio_track(slot: &str) -> Arc<TrackLocalStaticSample> {
     ))
 }
 impl Peer {
+    // A publisher may stop sending immediately after unsubscribe. Drain here
+    // instead of waiting for another incoming packet to clear stale PCM.
+    pub fn select_audio(&self, mask: u8) {
+        let removed = self.listen.swap(mask, Ordering::AcqRel) & !mask;
+        for (index, queue) in self.queues.iter().enumerate() {
+            if removed & (1 << index) != 0 {
+                while queue.pop().is_some() {}
+            }
+        }
+    }
     pub async fn new(
         to: &str,
         offerer: bool,
@@ -93,6 +104,8 @@ impl Peer {
         }));
         let listen = Arc::new(AtomicU8::new(0));
         let gate = listen.clone();
+        let queues = std::array::from_fn(|_| mixer.source());
+        let incoming = queues.clone();
         let selection = video::Selection::default();
         let screen_key = selection.clone();
         let camera_key = video::Selection::default();
@@ -103,7 +116,7 @@ impl Peer {
             let connection = connection.clone();
             let key = screen_key.clone();
             let camera = cam.clone();
-            let mixer = mixer.clone();
+            let queues = incoming.clone();
             let gate = gate.clone();
             // webrtc-rs serializes callbacks on this peer. Release the callback
             // immediately so the first live input cannot block all other tracks.
@@ -139,7 +152,7 @@ impl Peer {
                 let Ok(mut decoder) = opus::Decoder::new(48000, opus::Channels::Stereo) else {
                     return;
                 };
-                let queue = mixer.source();
+                let queue = &queues[usize::from(mid.min(2))];
                 let mut pcm = [0f32; 11520];
                 let bit = match mid {
                     0 => 1,
@@ -159,19 +172,34 @@ impl Peer {
                         if step == 0 || step > 32768 {
                             continue;
                         }
+                        // Recover a single missing Opus packet from the next
+                        // frame where possible. Opus falls back to concealment
+                        // for streams without FEC. Never wait for more data.
                         if step == 2
-                            && let Ok(n) = decoder.decode_float(&[], &mut pcm[..960], false)
+                            && let Ok(duration @ 120..=2880) = decoder.get_last_packet_duration()
+                            && let Ok(n) = decoder.decode_float(
+                                &packet.payload,
+                                &mut pcm[..duration as usize * 2],
+                                true,
+                            )
+                            && gate.load(Ordering::Acquire) & bit != 0
                         {
-                            for frame in pcm[..2 * n].chunks_exact(2) {
-                                queue.force_push([frame[0], frame[1]]);
+                            for pair in pcm[..2 * n].as_chunks::<2>().0 {
+                                queue.force_push(*pair);
                             }
                         }
                     }
                     previous = Some(seq);
-                    if let Ok(n) = decoder.decode_float(&packet.payload, &mut pcm, false) {
-                        for frame in pcm[..2 * n].chunks_exact(2) {
-                            queue.force_push([frame[0], frame[1]]);
+                    if let Ok(n) = decoder.decode_float(&packet.payload, &mut pcm, false)
+                        && gate.load(Ordering::Acquire) & bit != 0
+                    {
+                        for pair in pcm[..2 * n].as_chunks::<2>().0 {
+                            queue.force_push(*pair);
                         }
+                    }
+                    if gate.load(Ordering::Acquire) & bit == 0 {
+                        while queue.pop().is_some() {}
+                        previous = None;
                     }
                 }
             });
@@ -237,6 +265,7 @@ impl Peer {
             mic,
             music,
             listen,
+            queues,
             offerer,
             pending: Vec::new(),
         })
@@ -360,12 +389,14 @@ mod tests {
                         samples+=1;
                         if samples==24{
                             assert!(!output.heard());
-                            b.listen.store(2,Ordering::Release);
+                            b.select_audio(2);
                         }else if samples>24 && output.heard(){break;}
                     }
                 }
             }
         }).await.expect("No decoded audio after selection");
+        b.select_audio(0);
+        assert!(!output.heard(), "pending stereo samples after unsubscribe");
         a.close().await;
         b.close().await;
     }

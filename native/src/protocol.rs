@@ -1,10 +1,10 @@
+use crate::identity::{Identity, Profile};
 use anyhow::{Context, Result, bail, ensure};
 use base64::{
     Engine,
     engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
 };
 use p256::ecdsa::{Signature, VerifyingKey, signature::Verifier};
-use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::Sha256;
 use zparty_room::directory::{self, digest};
@@ -30,7 +30,10 @@ pub fn endpoint(raw: &str) -> Result<url::Url> {
         "Для удалённого сервера нужен wss://"
     );
     ensure!(
-        url.username().is_empty() && url.password().is_none() && url.fragment().is_none(),
+        url.username().is_empty()
+            && url.password().is_none()
+            && url.fragment().is_none()
+            && url.query().is_none(),
         "Неверный адрес сервера"
     );
     if url.path() == "/" {
@@ -38,13 +41,7 @@ pub fn endpoint(raw: &str) -> Result<url::Url> {
     }
     Ok(url)
 }
-#[derive(Serialize, Deserialize)]
-struct Profile {
-    name: String,
-    color: String,
-    avatar: String,
-}
-fn verify(b: &Value, challenge: &str) -> Result<Value> {
+pub(crate) fn verify(b: &Value, challenge: &str) -> Result<Value> {
     let p: Profile = serde_json::from_value(b["profile"].clone())?;
     ensure!(
         !p.name.trim().is_empty()
@@ -60,7 +57,7 @@ fn verify(b: &Value, challenge: &str) -> Result<Value> {
     let mut tag = String::new();
     if !(login.is_empty() && key.is_empty() && signature.is_empty()) {
         ensure!(
-            (3..=30).contains(&login.len()) && key.len() <= 400 && signature.len() <= 120,
+            crate::identity::valid_login(login) && key.len() <= 400 && signature.len() <= 120,
             "Неверный профиль"
         );
         let jwk: Value = serde_json::from_str(key)?;
@@ -88,10 +85,11 @@ pub struct Handshake {
     pub title: String,
     pub joined: bool,
     badge: Value,
+    identity: Option<Identity>,
     secret: String,
 }
 impl Handshake {
-    pub fn new(join: Join) -> Result<Self> {
+    pub fn new(join: Join, identity: Option<Identity>) -> Result<Self> {
         let owner = join.code.is_none();
         let ticket = directory::admission(&match join.code {
             Some(x) => x,
@@ -129,8 +127,19 @@ impl Handshake {
             title,
             joined: false,
             badge,
+            identity,
             secret,
         })
+    }
+    pub fn update_profile(&mut self, identity: Option<Identity>, name: &str) -> Result<Value> {
+        let challenge = format!("{}{}", self.host, self.id);
+        self.badge = if let Some(user) = identity.as_ref() {
+            user.badge(&challenge, name)?
+        } else {
+            json!({"profile":Profile::guest(name),"login":"","pub":"","signature":""})
+        };
+        self.identity = identity;
+        Ok(json!({"type":"profile","badge":self.badge}))
     }
     fn proof(&self, role: &str, id: &str) -> String {
         digest(&format!("{role}{id}{}", self.secret))
@@ -138,11 +147,20 @@ impl Handshake {
     pub fn handle(&mut self, p: &Value) -> Result<Option<Value>> {
         let reply = match p["type"].as_str().unwrap_or_default() {
             "challenge" if self.id.is_empty() => {
-                if self.owner {
-                    self.id = self.host.clone();
-                    json!({"type":"create","room":self.host,"person":verify(&self.badge,"")?})
+                self.id = if self.owner {
+                    self.host.clone()
                 } else {
-                    self.id = p["id"].as_str().context("Нет идентификатора")?.into();
+                    p["id"].as_str().context("Нет идентификатора")?.to_owned()
+                };
+                let name = self.badge["profile"]["name"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_owned();
+                let identity = self.identity.take();
+                self.update_profile(identity, &name)?;
+                if self.owner {
+                    json!({"type":"create","room":self.host,"person":verify(&self.badge,&self.host.repeat(2))?})
+                } else {
                     json!({"type":"join","room":self.host,"hello":{"type":"hello","badge":self.badge,"proof":self.proof("guest",&self.id)}})
                 }
             }

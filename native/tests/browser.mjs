@@ -5,7 +5,9 @@ const browser = await chromium.launch({
   args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'],
 })
 try {
-  const page = await browser.newPage({ viewport: { width: 1180, height: 790 } })
+  const page = await browser.newPage({
+    viewport: { width: 1180, height: 790 },
+  })
   page.on('pageerror', (e) => console.error(e.message))
   page.setDefaultTimeout(20000)
   const click = (name) => page.getByRole('button', { name, exact: true }).click()
@@ -52,7 +54,9 @@ try {
     }
   })
   const invite = new URL(process.env.ZPARTY_TEST_URL)
-  if (process.env.ZPARTY_STATIC_URL) {
+  if (process.env.ZPARTY_PEER_SITE) {
+    await page.goto(process.env.ZPARTY_PEER_SITE + invite.hash)
+  } else if (process.env.ZPARTY_STATIC_URL) {
     const site = new URL(process.env.ZPARTY_STATIC_URL)
     if (site.protocol === 'https:')
       await page.context().grantPermissions(['local-network-access'], { origin: site.origin })
@@ -73,8 +77,6 @@ try {
       throw Error('Endpoint not retained')
     await click('Отмена')
     site.hash = invite.hash
-    if (site.protocol === 'https:')
-      await page.context().grantPermissions(['local-network-access'], { origin: site.origin })
     await page.goto(site.href)
     await page.reload()
   } else {
@@ -109,16 +111,21 @@ try {
   await page.getByRole('button', { name: 'Слушать', exact: true }).waitFor()
   const counts = (mid = '1') =>
     page.evaluate(async (mid) => {
-      const stats = await window.peers.find((pc) => pc.connectionState === 'connected').getStats()
+      const stats = await window.peers
+        .find((pc) => pc.connectionState === 'connected' && pc.getTransceivers().length > 0)
+        .getStats()
       return (
-        [...stats.values()].find((r) => r.type === 'inbound-rtp' && r.mid === mid)?.packetsReceived ?? 0
+        [...stats.values()].find((r) => r.type === 'inbound-rtp' && r.mid === mid)
+          ?.packetsReceived ?? 0
       )
     }, mid)
   await page.waitForTimeout(500)
   if (await counts()) throw Error('Received rehearsal audio before subscribing')
   await click('Слушать')
   await page.waitForFunction(async () => {
-    const stats = await window.peers.find((pc) => pc.connectionState === 'connected').getStats()
+    const stats = await window.peers
+      .find((pc) => pc.connectionState === 'connected' && pc.getTransceivers().length > 0)
+      .getStats()
     return [...stats.values()].some(
       (r) => r.type === 'inbound-rtp' && r.mid === '1' && r.totalAudioEnergy > 0.001,
     )
@@ -131,7 +138,9 @@ try {
   await page.waitForFunction(() => document.querySelector('.stage video')?.videoWidth === 320)
   await page.waitForFunction(async () => {
     const video = document.querySelector('.stage video')
-    const stats = await window.peers.find((pc) => pc.connectionState === 'connected').getStats()
+    const stats = await window.peers
+      .find((pc) => pc.connectionState === 'connected' && pc.getTransceivers().length > 0)
+      .getStats()
     return (
       video &&
       !video.muted &&
@@ -159,8 +168,12 @@ try {
   if ((await videoPackets()) !== after) throw Error('Video after unsubscribe')
   await click('Камера')
   await page.waitForFunction(async () => {
-    const stats = await window.peers.find((pc) => pc.connectionState === 'connected').getStats()
-    return [...stats.values()].some((r) => r.type === 'inbound-rtp' && r.mid === '2' && r.framesDecoded > 0)
+    const stats = await window.peers
+      .find((pc) => pc.connectionState === 'connected' && pc.getTransceivers().length > 0)
+      .getStats()
+    return [...stats.values()].some(
+      (r) => r.type === 'inbound-rtp' && r.mid === '2' && r.framesDecoded > 0,
+    )
   })
   await click('Трансляция')
   await click('Весь экран')

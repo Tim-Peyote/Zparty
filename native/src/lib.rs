@@ -1,6 +1,10 @@
 mod audio;
+pub mod gifs;
+pub mod identity;
+mod peerjs;
 pub mod protocol;
 mod rtc;
 pub mod session;
+mod transport;
 pub use audio::{MicPreview, inputs, monitor, outputs};
 pub mod video;

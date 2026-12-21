@@ -24,7 +24,10 @@ pub struct Mixer(
 );
 impl Mixer {
     pub fn source(&self) -> Pcm {
-        let queue = Arc::new(ArrayQueue::new(4800));
+        self.queue(4800)
+    }
+    pub fn queue(&self, capacity: usize) -> Pcm {
+        let queue = Arc::new(ArrayQueue::new(capacity));
         let mut sources = self.0.lock().unwrap();
         sources.retain(|w| w.strong_count() > 0);
         sources.push(Arc::downgrade(&queue));
@@ -194,6 +197,10 @@ pub fn input(
         },
     )?;
     codec.set_bitrate(Bitrate::Bits(if music { 192000 } else { 64000 }))?;
+    if !music {
+        codec.set_inband_fec(true)?;
+        codec.set_packet_loss_perc(5)?;
+    }
     fn open<T: cpal::SizedSample>(
         device: &cpal::Device,
         config: &StreamConfig,
