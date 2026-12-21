@@ -1,31 +1,20 @@
+import { browser_admission, digest as browserDigest, edit_channels } from './generated/zparty_client'
 import { invoke, isTauri } from '@tauri-apps/api/core'
 export type Channel = { id: string; title: string }
 export const native = isTauri()
 
-// The browser harness runs without a desktop process.
-export function inviteCode() {
-  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
-  return Array.from(crypto.getRandomValues(new Uint8Array(16)), (x) => alphabet[x % 32]).join('')
-}
 export async function digest(value: string) {
-  if (native) return invoke<string>('digest', { value })
-  const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value))
-  return Array.from(new Uint8Array(bytes), (x) => x.toString(16).padStart(2, '0')).join('')
+  return native ? invoke<string>('digest', { value }) : browserDigest(value)
 }
-export async function admission(invite?: string) {
-  if (native) return invoke<{ code: string; host: string }>('admission', { invite: invite ?? null })
-  const code = invite ?? inviteCode()
-  return { code, host: 'zp-' + (await digest(code)).slice(0, 32) }
+export async function admission(invite?: string): Promise<{ code: string; host: string }> {
+  return native ? invoke('admission', { invite: invite ?? null }) : JSON.parse(browser_admission(invite))
 }
 export async function channels(): Promise<Channel[]> {
   return native ? invoke('channels') : JSON.parse(localStorage.getItem('channels') ?? '[]')
 }
 export async function editChannel(title?: string, id?: string): Promise<Channel[]> {
   if (native) return invoke('edit_channel', { title: title ?? null, id: id ?? null })
-  const current = await channels()
-  const next = id
-    ? current.filter((c) => c.id !== id)
-    : [...current, { id: inviteCode(), title: title! }]
-  localStorage.setItem('channels', JSON.stringify(next))
-  return next
+  const next = edit_channels(localStorage.getItem('channels') ?? '[]', id, title)
+  localStorage.setItem('channels', next)
+  return JSON.parse(next)
 }

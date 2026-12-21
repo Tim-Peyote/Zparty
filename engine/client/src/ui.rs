@@ -29,18 +29,7 @@ fn input(
 
 #[wasm_bindgen]
 pub fn invite_code(raw: &str) -> Option<String> {
-    let code: String = raw
-        .rsplit('#')
-        .next()?
-        .chars()
-        .filter(|c| *c != '-' && !c.is_whitespace())
-        .map(|c| c.to_ascii_uppercase())
-        .collect();
-    (code.len() == 16
-        && code
-            .bytes()
-            .all(|c| b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789".contains(&c)))
-    .then_some(code)
+    zparty_room::directory::normalize_code(raw)
 }
 
 #[wasm_bindgen]

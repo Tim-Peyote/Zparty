@@ -1,23 +1,9 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use std::fs;
 use std::sync::Mutex;
 use tauri::{Manager, State};
-
-const ALPHABET: &[u8; 32] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
-#[derive(Serialize, Deserialize, Clone)]
-struct Channel {
-    title: String,
-    id: String,
-}
-
-#[derive(Serialize)]
-struct Admission {
-    code: String,
-    host: String,
-}
+use zparty_room::directory::{self, Admission, Channel};
 
 #[derive(Default)]
 struct Channels(Mutex<Vec<Channel>>);
@@ -25,43 +11,20 @@ struct Channels(Mutex<Vec<Channel>>);
 fn random_code() -> Result<String, String> {
     let mut bytes = [0; 16];
     getrandom::fill(&mut bytes).map_err(|e| e.to_string())?;
-    Ok(bytes
-        .iter()
-        .map(|n| ALPHABET[(n & 31) as usize] as char)
-        .collect())
+    Ok(directory::code_from_entropy(bytes))
 }
-
 #[tauri::command]
 fn digest(value: String) -> String {
-    format!("{:x}", Sha256::digest(value.as_bytes()))
+    directory::digest(&value)
 }
-
-// No invitation secrets or messages go into the channel directory.
 #[tauri::command]
 fn admission(invite: Option<String>) -> Result<Admission, String> {
     let code = match invite {
-        Some(input) => input
-            .to_ascii_uppercase()
-            .chars()
-            .filter(|c| !c.is_whitespace() && *c != '-')
-            .collect(),
+        Some(raw) => raw,
         None => random_code()?,
     };
-    if code.len() != 16 || !code.bytes().all(|n| ALPHABET.contains(&n)) {
-        return Err("Неверный код приглашения".into());
-    }
-    let host = format!("zp-{}", &digest(code.clone())[..32]);
-    Ok(Admission { code, host })
+    directory::admission(&code)
 }
-
-fn normalize_title(input: &str) -> Result<String, String> {
-    let title = input.trim();
-    if title.is_empty() || title.chars().count() > 48 || title.chars().any(char::is_control) {
-        return Err("Название должно содержать от 1 до 48 знаков".into());
-    }
-    Ok(title.to_owned())
-}
-
 #[tauri::command]
 fn channels(state: State<Channels>) -> Vec<Channel> {
     state.0.lock().unwrap().clone()
@@ -76,24 +39,7 @@ fn edit_channel(
 ) -> Result<Vec<Channel>, String> {
     let mut list = state.0.lock().unwrap();
     let mut next = list.clone();
-    if let Some(key) = id {
-        next.retain(|c| c.id != key);
-    } else {
-        if next.len() >= 64 {
-            return Err("Слишком много каналов".into());
-        }
-        let title = normalize_title(&title.unwrap_or_default())?;
-        if next
-            .iter()
-            .any(|c| c.title.to_lowercase() == title.to_lowercase())
-        {
-            return Err("Канал уже существует".into());
-        }
-        next.push(Channel {
-            title,
-            id: random_code()?,
-        });
-    }
+    directory::edit(&mut next, id, title, random_code)?;
     let dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
     fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let tmp = dir.join("channels.tmp");
@@ -198,8 +144,8 @@ mod tests {
     #[test]
     fn rejects_bad_input() {
         assert!(admission(Some("0000-0000-0000-0000".into())).is_err());
-        assert!(normalize_title(" ").is_err());
-        assert!(normalize_title("One\nTwo").is_err());
-        assert_eq!(normalize_title(" Кино  ").unwrap(), "Кино");
+        assert!(directory::normalize_title(" ").is_err());
+        assert!(directory::normalize_title("One\nTwo").is_err());
+        assert_eq!(directory::normalize_title(" Кино  ").unwrap(), "Кино");
     }
 }

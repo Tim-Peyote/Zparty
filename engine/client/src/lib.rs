@@ -1,5 +1,13 @@
+mod call;
+mod capture;
+mod codec;
+mod directory;
+mod feedback;
 mod media;
 mod sdp;
+mod sources;
+mod stats;
+mod ui;
 use wasm_bindgen::prelude::*;
 use zparty_room::Room;
 
@@ -17,7 +25,3 @@ impl BrowserRoom {
         serde_json::to_string(&self.0.apply(cmd)?).ok()
     }
 }
-mod capture;
-mod feedback;
-
-mod ui;

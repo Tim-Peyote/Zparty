@@ -1,19 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
 import { Activity, X } from 'lucide-react'
 import { createPortal } from 'react-dom'
-import { audioReceivers } from './rtc'
+import { AudioProbe } from './generated/zparty_client'
 
 type Reading = { buffer?: number; jitter?: number; loss?: number; codec?: string }
-function intervalStats(now: RTCInboundRtpStreamStats, prev?: RTCInboundRtpStreamStats): Reading {
-  const jitter = now.jitter === undefined ? undefined : Math.round(now.jitter * 1000)
-  if (!prev || now.id !== prev.id) return { jitter }
-  const samples = Number(now.jitterBufferEmittedCount) - Number(prev.jitterBufferEmittedCount)
-  const seconds = Number(now.jitterBufferDelay) - Number(prev.jitterBufferDelay)
-  const buffer = samples > 0 && seconds >= 0 ? Math.round((seconds * 1000) / samples) : undefined
-  const lost = Math.max(0, Number(now.packetsLost) - Number(prev.packetsLost))
-  const total = lost + Number(now.packetsReceived) - Number(prev.packetsReceived)
-  return { jitter, buffer, loss: total > 0 ? Math.round((lost * 1000) / total) / 10 : undefined }
-}
 const ms = (n?: number) => (n === undefined ? '—' : n + ' мс')
 export function AudioStats({
   track,
@@ -30,21 +20,13 @@ export function AudioStats({
   useEffect(() => {
     if (!open) return
     dialog.current?.showModal()
-    const receiver = audioReceivers.get(track)
-    if (!receiver?.getStats) return
-    let previous: RTCInboundRtpStreamStats | undefined
+    const probe = new AudioProbe()
     let cancelled = false
     let timer: number
     async function sample() {
       try {
-        const stats = await receiver!.getStats()
-        if (cancelled) return
-        stats.forEach((r) => {
-          if (r.type !== 'inbound-rtp' || r.kind !== 'audio') return
-          const codec = stats.get(r.codecId)
-          update({ ...intervalStats(r, previous), codec: codec?.mimeType?.split('/')[1]?.toUpperCase() })
-          previous = r
-        })
+        const reading = await probe.read(track)
+        if (!cancelled) update(reading)
       } catch {
         if (!cancelled) update({})
       }

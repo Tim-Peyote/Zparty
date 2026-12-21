@@ -1,5 +1,5 @@
 import clientUrl from './generated/zparty_client_bg.wasm?url'
-import startClient, { RoomForm, invite_code } from './generated/zparty_client'
+import startClient, { RoomForm, invite_code, Activity as VoiceDetector } from './generated/zparty_client'
 import { Tooltips } from './Tooltips'
 import { Settings } from './Settings'
 import { Choice, audioOptions, systemDevice, useDevices } from './Choice'
@@ -51,7 +51,7 @@ import { native, channels, editChannel, type Channel } from './native'
 import { Logo } from './art'
 import { Account, Avatar } from './Account'
 import { profile, type Identity } from './identity'
-import { Session, audioReceivers, type Member, type Room, type Tracks, type Message } from './rtc'
+import { Session, type Member, type Room, type Tracks, type Message } from './rtc'
 import { Capture, defaults, type Preferences } from './media'
 
 const presets: Channel[] = [{ id: 'default', title: 'Общая' }]
@@ -168,17 +168,15 @@ function Player({
 function VoiceActivity({ track }: { track: MediaStreamTrack }) {
   const marker = useRef<HTMLSpanElement>(null)
   useEffect(() => {
-    // RTP audio levels avoid opening an AudioContext per remote participant.
-    const receiver = audioReceivers.get(track)
-    if (!receiver?.getSynchronizationSources) return
-    let until = 0
+    const detector = VoiceDetector.from_track(track)
+    if (!detector) return
     const timer = setInterval(() => {
-      const sample = receiver.getSynchronizationSources()[0]
-      const now = performance.now()
-      if (sample && now - sample.timestamp < 300 && (sample.audioLevel ?? 0) > 0.018) until = now + 320
-      marker.current?.classList.toggle('speaking', now < until)
+      marker.current?.classList.toggle('speaking', detector.speaking(performance.now()))
     }, 100)
-    return () => clearInterval(timer)
+    return () => {
+      clearInterval(timer)
+      detector.free()
+    }
   }, [track])
   return <span aria-hidden="true" ref={marker} className="voiceActivity" />
 }
@@ -525,12 +523,12 @@ function App() {
           leave()
           info(err)
         },
+        watching: setWatching,
         audience: setAudience,
         roster: (list) => {
           setMembers(list)
           pin((id) => (list.some((m) => m.id === id) ? id : ''))
           const valid = new Set(liveFeeds(list).map(feedKey))
-          setWatching((prev) => prev.filter((key) => valid.has(key)))
           setLevels((old) =>
             Object.fromEntries(
               Object.entries(old).filter(([key]) => valid.has(key) || list.some((m) => m.id === key)),
@@ -629,27 +627,8 @@ function App() {
       capture.stop(f.slot)
       return
     }
-    const enable = !subscribed(f)
-    const update = (item: Feed, enabled: boolean) =>
-      session.current?.send({
-        type: 'subscribe',
-        to: item.m.id,
-        slot: item.slot,
-        token: item.token,
-        enabled,
-      })
-    const next = feeds.filter((item) => {
-      if (!subscribed(item) || feedKey(item) === feedKey(f)) return false
-      if (enable && item.slot === 'screen' && f.slot === 'screen') {
-        update(item, false)
-        return false
-      }
-      return true
-    })
-    update(f, enable)
-    sounds.play(enable ? 'listen' : 'quiet')
-    if (enable) next.push(f)
-    setWatching(next.map(feedKey))
+    sounds.play(subscribed(f) ? 'quiet' : 'listen')
+    session.current?.select(f.m.id, f.slot, f.token)
   }
   const currentMic = room ? local.mic : previewTracks.mic
   const sideControls = !compact && !collapsed

@@ -1,4 +1,4 @@
-use crate::sdp;
+use crate::{codec, sdp};
 use js_sys::{Array, Function, Promise, Reflect};
 use std::cell::{Cell, RefCell};
 use wasm_bindgen::prelude::*;
@@ -11,13 +11,13 @@ use web_sys::{
 
 const SLOTS: [&str; 5] = ["mic", "music", "camera", "screen", "system"];
 const SCREEN: usize = 3;
-fn get(o: &JsValue, k: &str) -> JsValue {
+pub(crate) fn get(o: &JsValue, k: &str) -> JsValue {
     Reflect::get(o, &k.into()).unwrap_or(JsValue::UNDEFINED)
 }
-fn put(o: &JsValue, k: &str, v: impl Into<JsValue>) -> Result<(), JsValue> {
+pub(crate) fn put(o: &JsValue, k: &str, v: impl Into<JsValue>) -> Result<(), JsValue> {
     Reflect::set(o, &k.into(), &v.into()).map(|_| ())
 }
-async fn wait(p: Promise) -> Result<JsValue, JsValue> {
+pub(crate) async fn wait(p: Promise) -> Result<JsValue, JsValue> {
     JsFuture::from(p).await
 }
 async fn call(f: &Function, arg: &JsValue) -> Result<(), JsValue> {
@@ -38,7 +38,7 @@ pub fn bitrate_limit(resolution: f64, fps: u32) -> u32 {
 }
 
 // Quality stays per source. Reapply caps whenever replaceTrack swaps a sender.
-async fn tune(sender: &RtcRtpSender, slot: usize, quality: &Function) -> Result<(), JsValue> {
+async fn tune(sender: &RtcRtpSender, slot: usize) -> Result<(), JsValue> {
     let Some(track) = sender.track() else {
         return Ok(());
     };
@@ -52,7 +52,7 @@ async fn tune(sender: &RtcRtpSender, slot: usize, quality: &Function) -> Result<
         0 => 64_000,
         2 => 1_800_000,
         SCREEN => {
-            let q = quality.call1(&JsValue::UNDEFINED, &track)?;
+            let q = codec::quality(&track);
             if q.is_undefined() {
                 return Ok(());
             }
@@ -93,16 +93,11 @@ pub struct MediaLink {
     presentation: MediaStream,
     negotiated: Cell<bool>,
     pending: RefCell<Vec<RtcIceCandidateInit>>,
-    quality: Function,
 }
 #[wasm_bindgen]
 impl MediaLink {
     #[wasm_bindgen(constructor)]
-    pub fn new(
-        config: &RtcConfiguration,
-        offerer: bool,
-        quality: Function,
-    ) -> Result<MediaLink, JsValue> {
+    pub fn new(config: &RtcConfiguration, offerer: bool) -> Result<MediaLink, JsValue> {
         let pc = RtcPeerConnection::new_with_configuration(config)?;
         let presentation = MediaStream::new()?;
         if offerer {
@@ -126,7 +121,6 @@ impl MediaLink {
             pc,
             offerer,
             presentation,
-            quality,
             negotiated: Cell::new(false),
             pending: RefCell::default(),
         })
@@ -135,18 +129,22 @@ impl MediaLink {
         self.pc.clone()
     }
 
-    pub async fn offer(&self, sync: Function, prefer: Function) -> Result<JsValue, JsValue> {
+    pub async fn latency(&self) -> Option<f64> {
+        crate::stats::rtt(wait(self.pc.get_stats()).await.ok()?)
+    }
+    pub fn receive(&self, tx: &RtcRtpTransceiver) -> Option<String> {
+        let index = self.pc.get_transceivers().index_of(tx, 0);
+        let slot = *SLOTS.get(index as usize)?;
+        crate::stats::bind(slot, &tx.receiver());
+        Some(slot.to_owned())
+    }
+    pub async fn offer(&self, sync: Function) -> Result<JsValue, JsValue> {
         if !self.offerer {
             return Err("Unexpected offer".into());
         }
-        self.describe(sync, prefer).await
+        self.describe(sync).await
     }
-    pub async fn signal(
-        &self,
-        packet: JsValue,
-        sync: Function,
-        prefer: Function,
-    ) -> Result<JsValue, JsValue> {
+    pub async fn signal(&self, packet: JsValue, sync: Function) -> Result<JsValue, JsValue> {
         let desc = get(&packet, "desc");
         let ice = get(&packet, "ice");
         if desc.is_object() && !self.negotiated.get() {
@@ -177,7 +175,7 @@ impl MediaLink {
                         }
                     }
                 }
-                answer = self.describe(sync, prefer).await?;
+                answer = self.describe(sync).await?;
             }
             self.negotiated.set(true);
             let pending = self.pending.take();
@@ -190,7 +188,7 @@ impl MediaLink {
             }
             for (i, item) in transceivers.iter().enumerate() {
                 let tx: RtcRtpTransceiver = item.unchecked_into();
-                tune(&tx.sender(), i, &self.quality).await?;
+                tune(&tx.sender(), i).await?;
             }
             return Ok(answer);
         }
@@ -208,7 +206,7 @@ impl MediaLink {
         }
         Ok(JsValue::UNDEFINED)
     }
-    pub async fn reconcile(&self, tracks: JsValue, subscribed: JsValue) -> Result<(), JsValue> {
+    pub async fn reconcile(&self, tracks: JsValue, subscribed: u8) -> Result<(), JsValue> {
         if self.pc.signaling_state() == RtcSignalingState::Closed {
             return Ok(());
         }
@@ -225,12 +223,13 @@ impl MediaLink {
             let sender = tx.sender();
             let slot = SLOTS[i];
             let mut track = get(&tracks, slot).dyn_into::<MediaStreamTrack>().ok();
-            let stream = if slot == "system" { "screen" } else { slot };
-            if matches!(stream, "screen" | "music") {
-                let token = get(&get(&tracks, stream), "id");
-                if !token.is_string() || token != get(&subscribed, stream) {
-                    track = None;
-                }
+            let required = match slot {
+                "screen" | "system" => 1,
+                "music" => 2,
+                _ => 0,
+            };
+            if required != 0 && subscribed & required == 0 {
+                track = None;
             }
             if sender.track() == track {
                 continue;
@@ -241,7 +240,7 @@ impl MediaLink {
         for (i, sender, result) in changed {
             wait(result).await?;
             if self.negotiated.get() {
-                tune(&sender, i, &self.quality).await?;
+                tune(&sender, i).await?;
             }
         }
         Ok(())
@@ -250,15 +249,15 @@ impl MediaLink {
         let screen = self.pc.get_transceivers().get(SCREEN as u32);
         if !screen.is_undefined() {
             let tx: RtcRtpTransceiver = screen.unchecked_into();
-            tune(&tx.sender(), SCREEN, &self.quality).await?;
+            tune(&tx.sender(), SCREEN).await?;
         }
         Ok(())
     }
 }
 impl MediaLink {
-    async fn describe(&self, sync: Function, prefer: Function) -> Result<JsValue, JsValue> {
+    async fn describe(&self, sync: Function) -> Result<JsValue, JsValue> {
         call(&sync, &JsValue::UNDEFINED).await?;
-        call(&prefer, &self.pc.get_transceivers().get(SCREEN as u32)).await?;
+        let _ = codec::prefer(&self.pc.get_transceivers().get(SCREEN as u32)).await;
         let description = if self.offerer {
             self.pc.create_offer()
         } else {

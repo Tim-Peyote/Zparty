@@ -222,3 +222,5 @@ impl Room {
 
 #[cfg(test)]
 mod tests;
+
+pub mod directory;

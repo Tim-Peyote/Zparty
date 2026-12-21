@@ -1,8 +1,7 @@
 import { authority, endpoint, type Authority } from './room-engine'
 import { computerAudio } from './media'
 import { validGif } from './gifs'
-import { MediaLink } from './generated/zparty_client'
-import { qualityFor, bindScreen, preferHardware } from './stream'
+import { CallState, MediaLink } from './generated/zparty_client'
 import {
   roomSecret,
   profile,
@@ -16,7 +15,6 @@ import {
 import { digest, admission } from './native'
 import Peer, { util, type DataConnection, type PeerOptions } from 'peerjs'
 
-export const audioReceivers = new WeakMap<MediaStreamTrack, RTCRtpReceiver>()
 export const slots = ['mic', 'music', 'camera', 'screen', 'system'] as const
 export type Slot = (typeof slots)[number]
 export type Tracks = Partial<Record<Slot, MediaStreamTrack>>
@@ -49,6 +47,7 @@ type Events = {
   roster: (list: Member[]) => void
   message: (msg: Message) => void
   track: (id: string, slot: Slot, track: MediaStreamTrack) => void
+  watching: (keys: string[]) => void
   audience: (counts: Record<Broadcast, number>) => void
   latency: (id: string, rtt: number) => void
 }
@@ -71,31 +70,20 @@ const options: PeerOptions = {
 class Link {
   pc: RTCPeerConnection
   private media: MediaLink
-  subscribed: Streams = {}
   private queue = Promise.resolve()
   constructor(
     private room: Session,
     public id: string,
     offerer: boolean,
   ) {
-    this.media = new MediaLink(config, offerer, qualityFor)
+    this.media = new MediaLink(config, offerer)
     this.pc = this.media.connection()
     this.pc.onicecandidate = (e) => {
       if (e.candidate) this.signal({ ice: e.candidate.toJSON() })
     }
     this.pc.ontrack = (e) => {
-      const slot = slots[this.pc.getTransceivers().indexOf(e.transceiver)]
-      if (!slot) return
-      if (slot !== 'camera' && 'jitterBufferTarget' in e.receiver) {
-        try {
-          e.receiver.jitterBufferTarget = slot === 'screen' || slot === 'system' ? 25 : 0
-        } catch {
-          /* optional browser hint */
-        }
-      }
-      if (e.track.kind === 'audio') audioReceivers.set(e.track, e.receiver)
-      if (slot === 'screen') bindScreen(e.track, e.receiver)
-      room.events.track(id, slot, e.track)
+      const slot = this.media.receive(e.transceiver) as Slot | undefined
+      if (slot) room.events.track(id, slot, e.track)
     }
     this.pc.onconnectionstatechange = () => {
       if (this.pc.connectionState === 'connected') void this.measure().catch(() => {})
@@ -104,7 +92,7 @@ class Link {
     }
     if (offerer)
       this.enqueue(async () => {
-        const desc = await this.media.offer(() => this.sync(), preferHardware)
+        const desc = await this.media.offer(() => this.sync())
         this.signal({ desc })
       })
   }
@@ -119,13 +107,15 @@ class Link {
   }
   handle(s: Signal) {
     this.enqueue(async () => {
-      const desc = await this.media.signal(s, () => this.sync(), preferHardware)
+      const desc = await this.media.signal(s, () => this.sync())
       if (desc) this.signal({ desc })
     })
   }
   private switches = Promise.resolve()
   sync() {
-    const next = this.switches.then(() => this.media.reconcile(this.room.tracks, this.subscribed))
+    const next = this.switches.then(() =>
+      this.media.reconcile(this.room.tracks, this.room.call.mask(this.id)),
+    )
     this.switches = next.catch(() => {})
     return next
   }
@@ -133,15 +123,13 @@ class Link {
     return this.media.refresh()
   }
   async measure() {
-    const stats = await this.pc.getStats()
-    stats.forEach((r) => {
-      if (r.type === 'candidate-pair' && r.nominated && typeof r.currentRoundTripTime === 'number')
-        this.room.events.latency(this.id, Math.round(r.currentRoundTripTime * 1000))
-    })
+    const rtt = await this.media.latency()
+    if (rtt !== undefined) this.room.events.latency(this.id, rtt)
   }
 }
 
 export class Session {
+  readonly call = new CallState()
   private core?: Authority<Packet>
   private socket?: WebSocket
   private routing = Promise.resolve()
@@ -377,7 +365,7 @@ export class Session {
   // Silent listeners share only the room's signaling channel. Open a direct
   // media connection for a broadcaster or a participant with live mic/camera.
   private mediaLink(id: string) {
-    if (id === this.id || !this.members.some((m) => m.id === id)) return
+    if (!this.call.knows(id)) return
     const existing = this.links.get(id)
     if (existing) return existing
     const link = new Link(this, id, this.id < id)
@@ -407,15 +395,16 @@ export class Session {
         if (!this.joined) return
         if (p.type === 'roster' && Array.isArray(p.members)) {
           this.members = [...p.members]
-          const ids = new Set(this.members.map((m) => m.id))
-          for (const [id, link] of this.links)
-            if (!ids.has(id)) {
-              link.pc.close()
-              this.links.delete(id)
-            }
-          const live = (m: Member) => m.active.includes('mic') || m.active.includes('camera')
-          const publishing = this.members.some((m) => m.id === this.id && live(m))
-          for (const m of this.members) if (publishing || live(m)) this.mediaLink(m.id)
+          const roster = this.members.map(({ id, active, streams }) => ({ id, active, streams }))
+          const plan: { connect: string[]; remove: string[]; watching: string[] } = JSON.parse(
+            this.call.roster(this.id, JSON.stringify(roster)),
+          )
+          for (const id of plan.remove) {
+            this.links.get(id)?.pc.close()
+            this.links.delete(id)
+          }
+          for (const id of plan.connect) this.mediaLink(id)
+          this.events.watching(plan.watching)
           if (!this.links.size) {
             clearInterval(this.interval)
             this.interval = undefined
@@ -437,10 +426,9 @@ export class Session {
             })
         }
         if (p.type === 'subscribe' && p.from && (p.slot === 'music' || p.slot === 'screen')) {
-          if (!this.tracks[p.slot] || this.tracks[p.slot]?.id !== p.token) return
+          if (!this.call.subscribe(p.from, p.slot, p.token, p.enabled)) return
           const link = p.enabled ? this.mediaLink(p.from) : this.links.get(p.from)
           if (link) {
-            link.subscribed[p.slot] = p.enabled ? p.token : undefined
             this.countAudience()
             await link.sync()
           }
@@ -456,18 +444,26 @@ export class Session {
     else if (this.host) this.route(p, this.id)
     else this.upstream?.send(p)
   }
+  select(id: string, slot: Broadcast, token: string) {
+    const {
+      actions,
+      watching,
+    }: {
+      actions: { to: string; slot: Broadcast; token: string; enabled: boolean }[]
+      watching: string[]
+    } = JSON.parse(this.call.select(id, slot, token))
+    for (const action of actions) this.send({ type: 'subscribe', ...action })
+    this.events.watching(watching)
+  }
   private countAudience() {
-    const counts = { screen: 0, music: 0 }
-    for (const link of this.links.values())
-      for (const key of ['screen', 'music'] as const)
-        if (this.tracks[key] && link.subscribed[key] === this.tracks[key]?.id) counts[key]++
-    this.events.audience(counts)
+    this.events.audience({ screen: this.call.count('screen'), music: this.call.count('music') })
   }
   refreshScreen() {
     return Promise.all([...this.links.values()].map((l) => l.refreshScreen()))
   }
   update(tracks: Tracks) {
     this.tracks = { ...tracks }
+    this.call.publish(tracks.screen?.id, tracks.music?.id)
     this.links.forEach((l) => l.sync().catch(() => this.events.info('Не удалось переключить источник')))
     this.countAudience()
     this.send({
