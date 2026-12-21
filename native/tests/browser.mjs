@@ -60,6 +60,28 @@ try {
       )
       throw error
     })
+  await page.getByRole('button', { name: 'Слушать', exact: true }).waitFor()
+  const counts = () =>
+    page.evaluate(async () => {
+      const stats = await window.peers[0].getStats()
+      return (
+        [...stats.values()].find((r) => r.type === 'inbound-rtp' && r.mid === '1')?.packetsReceived ?? 0
+      )
+    })
+  await page.waitForTimeout(500)
+  if (await counts()) throw Error('Received rehearsal audio before subscribing')
+  await click('Слушать')
+  await page.waitForFunction(async () => {
+    const stats = await window.peers[0].getStats()
+    return [...stats.values()].some(
+      (r) => r.type === 'inbound-rtp' && r.mid === '1' && r.totalAudioEnergy > 0.001,
+    )
+  })
+  await click('Не слушать')
+  await page.waitForTimeout(350)
+  const stopped = await counts()
+  await page.waitForTimeout(500)
+  if (stopped !== (await counts())) throw Error('Still receiving audio after unsubscribe')
   await click('Выйти')
 } finally {
   await browser.close()

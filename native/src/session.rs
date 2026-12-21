@@ -66,6 +66,8 @@ pub enum Command {
     Leave,
     #[cfg(test)]
     Probe(tokio::sync::oneshot::Sender<bool>),
+    #[cfg(test)]
+    SendTestTone,
 }
 pub struct Connection {
     pub commands: mpsc::Sender<Command>,
@@ -269,6 +271,13 @@ async fn run(
                 Some(Command::Leave)|None=>break,
                 #[cfg(test)]
                 Some(Command::Probe(result))=>{let _=result.send(call.mixer.heard());}
+                #[cfg(test)]
+                Some(Command::SendTestTone)=>{
+                    let token=random_code()?;
+                    call.state.publish(None,Some(token.clone()));
+                    send!(json!({"type":"active","streams":{"music":token},"active":["music"]}));
+                    tokio::spawn(interop::tone(audio_tx.clone()));
+                }
                 Some(Command::Processing(mode))=>options.store(mode,Ordering::Relaxed),
                 _ if !handshake.joined=>continue,
                 Some(Command::Chat(body))=>{send!(json!({"type":"chat","body":body}));}
@@ -361,6 +370,31 @@ async fn run(
 #[cfg(test)]
 mod interop {
     use super::*;
+    pub(super) async fn tone(audio: mpsc::Sender<Frame>) {
+        use opus::{Application, Channels, Encoder};
+        let mut codec = Encoder::new(48000, Channels::Stereo, Application::LowDelay).unwrap();
+        let data: Vec<_> = (0..480)
+            .flat_map(|i| {
+                [400., 900.].map(|hz| (hz * std::f32::consts::TAU * i as f32 / 48000.).sin() * 0.22)
+            })
+            .collect();
+        let mut interval = tokio::time::interval(Duration::from_millis(10));
+        loop {
+            interval.tick().await;
+            let bytes = codec.encode_vec_float(&data, 1275).unwrap();
+            if audio
+                .send(Frame {
+                    generation: 0,
+                    music: true,
+                    bytes,
+                })
+                .await
+                .is_err()
+            {
+                break;
+            }
+        }
+    }
     #[tokio::test]
     #[ignore = "requires npm run build and Chrome or Playwright Chromium"]
     async fn browser_to_native() {
@@ -412,6 +446,7 @@ mod interop {
                                     .send(Command::Chat("Получен Opus".into()))
                                     .await
                                     .unwrap();
+                                native.commands.send(Command::SendTestTone).await.unwrap();
                                 return;
                             }
                         }
