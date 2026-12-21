@@ -234,31 +234,37 @@ impl Drop for QualityPicker {
 }
 
 #[wasm_bindgen]
-pub fn fit_gallery(root: &HtmlElement, count: u32) -> Result<(), JsValue> {
-    if count == 0 {
-        return Ok(());
-    }
-    let w = f64::from(root.client_width());
-    let h = f64::from(root.client_height());
-    let n = f64::from(count);
-    let mut cols = (n * w / (h.max(1.) * 1.44))
-        .sqrt()
-        .round()
-        .min(n)
-        .min((w / 148.).floor())
-        .max(1.);
-    if count == 3 && w < 2.5 * h {
-        cols = 2.;
-    }
-    let rows = (n / cols).ceil();
-    let width = (w - 8. * (cols - 1.)) / cols - 0.1;
-    let height = ((h - 8. * (rows - 1.)) / rows - 0.1).max(if w < 500. { 88. } else { 110. });
+pub fn fit_gallery(
+    root: &HtmlElement,
+    count: u32,
+    presentation: bool,
+    aspect: f64,
+) -> Result<(), JsValue> {
+    use zparty_room::gallery::{Size, focus, grid};
+    // clientWidth rounds up on fractional chat widths. Use the actual box
+    // while still excluding a classic scrollbar on Windows.
+    let rect = root.get_bounding_client_rect();
+    let bounds = Size::new(
+        rect.width().min(root.client_width() as f64),
+        rect.height().min(root.client_height() as f64),
+    );
+    let grid = grid(bounds, count as usize, presentation);
+    let focus = focus(bounds, count as usize, aspect);
+    root.set_attribute("data-columns", &grid.columns.to_string())?;
+    root.set_attribute("data-strip", if focus.side { "right" } else { "bottom" })?;
+    // Round down to CSS subpixels so flex wrapping never loses a column.
     for (prop, value) in [
-        ("--tile-width", width),
-        ("--tile-height", height),
-        ("--frame", w),
+        ("--tile-width", grid.tile.w),
+        ("--tile-height", grid.tile.h),
+        ("--main-width", focus.main.w),
+        ("--main-height", focus.main.h),
+        ("--thumb-width", focus.thumb.w),
+        ("--thumb-height", focus.thumb.h),
+        ("--center-x", (bounds.w - focus.main.w) / 2.),
+        ("--center-y", (bounds.h - focus.main.h) / 2.),
     ] {
-        root.style().set_property(prop, &format!("{value}px"))?;
+        root.style()
+            .set_property(prop, &format!("{}px", (value * 64.).floor() / 64.))?;
     }
     Ok(())
 }

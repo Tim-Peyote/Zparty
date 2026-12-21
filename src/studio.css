@@ -221,30 +221,108 @@
   scrollbar-width: thin;
   scrollbar-color: #8886 transparent;
 }
+.people > .person {
+  container-type: size;
+}
+@container (height < 170px) {
+  .people .person .avatar {
+    width: min(44cqh, 72px);
+    font-size: min(18cqh, 30px);
+    margin-bottom: 16px;
+  }
+}
+@container (height < 110px) {
+  .people .person .avatar {
+    width: min(46cqh, 42px);
+    font-size: min(20cqh, 18px);
+    margin-bottom: 21px;
+  }
+  .workspace .people .person .who {
+    max-width: calc(100% - 8px);
+    font-size: 10px;
+    bottom: 3px;
+    left: 4px;
+    gap: 3px;
+    padding: 2px 4px;
+  }
+  .workspace .people .person .who svg { width: 12px; height: 12px; }
+}
 .people.grid {
   display: flex;
   flex-flow: row wrap;
+  gap: 8px;
   justify-content: center;
-  align-content: flex-start;
+  align-content: safe center;
+  overflow-x: hidden;
 }
-.people.grid > :is(.person, .stage) {
+.people.grid > :is(.person, .stage):not(:fullscreen) {
   flex: 0 0 var(--tile-width, 100%);
   height: var(--tile-height, 100%);
 }
+/* Only the strip scrolls visually. Keep every live player mounted when
+   switching axes or pinning a different participant. */
 .people.focus {
-  grid-template-columns: repeat(var(--thumbs), minmax(116px, 1fr));
-  grid-template-rows: minmax(0, 1fr) clamp(70px, 12vh, 112px);
+  gap: 0;
+  grid-template-columns: minmax(0, 1fr) repeat(var(--thumbs), calc(var(--thumb-width) + 8px)) minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr) calc(var(--thumb-height) + 8px);
+  overflow-y: hidden;
 }
-.people.focus[data-count='1'] {
-  grid-template-columns: 1fr;
-  grid-template-rows: 1fr;
+.people.focus::before,
+.people.focus::after {
+  content: '';
+  grid-row: 2;
+  grid-column: 1;
 }
-.focus .featured {
+.people.focus::after {
+  grid-column: -2;
+}
+.people.focus > :not(.featured, :fullscreen) {
+  width: var(--thumb-width);
+  height: var(--thumb-height);
+  place-self: end center;
+}
+.people.focus > .featured:not(:fullscreen) {
   grid-column: 1/-1;
   grid-row: 1;
+  width: var(--main-width);
+  height: var(--main-height);
+  place-self: center start;
   position: sticky;
-  left: 0;
-  width: var(--frame, 100%);
+  left: var(--center-x);
+  margin-left: var(--center-x);
+}
+.people.focus[data-strip='right'] {
+  grid-auto-flow: column;
+  grid-template-columns: minmax(0, 1fr) calc(var(--thumb-width) + 8px);
+  grid-template-rows: minmax(0, 1fr) repeat(var(--thumbs), calc(var(--thumb-height) + 8px)) minmax(0, 1fr);
+  overflow: hidden auto;
+}
+.people.focus[data-strip='right']::before,
+.people.focus[data-strip='right']::after {
+  grid-column: 2;
+  grid-row: 1;
+}
+.people.focus[data-strip='right']::after {
+  grid-row: -2;
+}
+.people.focus[data-strip='right'] > :not(.featured, :fullscreen) {
+  place-self: center end;
+}
+.people.focus[data-strip='right'] > .featured:not(:fullscreen) {
+  grid-column: 1;
+  grid-row: 1/-1;
+  place-self: start center;
+  left: auto;
+  margin-left: 0;
+  top: var(--center-y);
+  margin-top: var(--center-y);
+}
+.people.focus[data-count='1'] {
+  grid-template: 1fr / 1fr;
+}
+.people.focus[data-count='1']::before,
+.people.focus[data-count='1']::after {
+  content: none;
 }
 .people > :is(.stage, .person) {
   color: white;
@@ -447,6 +525,28 @@
 }
 .workspace aside {
   padding: 13px 15px 15px;
+}
+/* Let the gallery measure the space that chat actually leaves. */
+@media (max-width: 900px) {
+  .call > aside {
+    position: static;
+    width: 264px;
+    box-shadow: none;
+    flex: none;
+  }
+}
+@media (max-width: 670px) and (min-height: 500px), (max-width: 539px) {
+  .call { flex-direction: column; }
+  .call > .meeting { min-height: 0; }
+  .workspace .call > aside {
+    width: 100%;
+    height: min(35dvh, 280px);
+    min-height: 0;
+    border: 0;
+    border-top: 1px solid var(--edge);
+    padding: 8px 12px;
+  }
+  .call > aside .messages { margin: 6px 0; }
 }
 .workspace aside h3 {
   font-size: 15px;

@@ -24,7 +24,7 @@ use webrtc::{
         configuration::RTCConfiguration,
         sdp::{sdp_type::RTCSdpType, session_description::RTCSessionDescription},
     },
-    rtp_transceiver::rtp_codec::{RTCRtpCodecCapability, RTPCodecType},
+    rtp_transceiver::rtp_codec::RTCRtpCodecCapability,
     track::track_local::track_local_static_sample::TrackLocalStaticSample,
 };
 use zparty_room::sdp;
@@ -35,6 +35,8 @@ pub struct Peer {
     music: Arc<TrackLocalStaticSample>,
     system: Arc<TrackLocalStaticSample>,
     screen: Arc<TrackLocalStaticSample>,
+    camera: Arc<TrackLocalStaticSample>,
+    pub camera_key: video::Selection,
     pub selection: video::Selection,
     pending: Vec<RTCIceCandidateInit>,
     pub listen: Arc<AtomicU8>,
@@ -93,11 +95,14 @@ impl Peer {
         let gate = listen.clone();
         let selection = video::Selection::default();
         let screen_key = selection.clone();
+        let camera_key = video::Selection::default();
+        let cam = camera_key.clone();
         let connection = Arc::downgrade(&pc);
         pc.on_track(Box::new(move |track, _, tx| {
             let picture_tx = pictures.clone();
             let connection = connection.clone();
             let key = screen_key.clone();
+            let camera = cam.clone();
             let mixer = mixer.clone();
             let gate = gate.clone();
             // webrtc-rs serializes callbacks on this peer. Release the callback
@@ -106,14 +111,20 @@ impl Peer {
                 let Some(mid) = tx.mid().and_then(|id| id.parse::<u8>().ok()) else {
                     return;
                 };
-                if mid == 3
+                if matches!(mid, 2 | 3)
                     && track
                         .codec()
                         .capability
                         .mime_type
                         .eq_ignore_ascii_case("video/H264")
                 {
-                    video::receive(track, key, picture_tx, connection).await;
+                    video::receive(
+                        track,
+                        if mid == 2 { camera } else { key },
+                        picture_tx,
+                        connection,
+                    )
+                    .await;
                     return;
                 }
                 if !matches!(mid, 0 | 1 | 4)
@@ -191,6 +202,11 @@ impl Peer {
             payload_type: if offerer { 125 } else { 0 },
             ..Default::default()
         };
+        let camera = Arc::new(TrackLocalStaticSample::new(
+            codec.capability.clone(),
+            "camera".into(),
+            "camera".into(),
+        ));
         let screen = Arc::new(TrackLocalStaticSample::new(
             codec.capability.clone(),
             "screen".into(),
@@ -202,13 +218,10 @@ impl Peer {
                 0 => pc.add_transceiver_from_track(mic.clone(), None).await?,
                 1 => pc.add_transceiver_from_track(music.clone(), None).await?,
                 3 => pc.add_transceiver_from_track(screen.clone(), None).await?,
-                2 => {
-                    pc.add_transceiver_from_kind(RTPCodecType::Video, None)
-                        .await?
-                }
+                2 => pc.add_transceiver_from_track(camera.clone(), None).await?,
                 _ => pc.add_transceiver_from_track(system.clone(), None).await?,
             };
-            if slot == 3 {
+            if matches!(slot, 2 | 3) {
                 tr.set_codec_preferences(vec![codec.clone()]).await?;
             }
             let sender = tr.sender().await;
@@ -217,6 +230,8 @@ impl Peer {
         Ok(Self {
             pc,
             screen,
+            camera,
+            camera_key,
             system,
             selection,
             mic,
@@ -285,8 +300,9 @@ impl Peer {
         .await?;
         Ok(())
     }
-    pub async fn video(&self, sample: &Sample) -> Result<()> {
-        self.screen.write_sample(sample).await?;
+    pub async fn video(&self, sample: &Sample, camera: bool) -> Result<()> {
+        let track = if camera { &self.camera } else { &self.screen };
+        track.write_sample(sample).await?;
         Ok(())
     }
     pub async fn close(&self) {

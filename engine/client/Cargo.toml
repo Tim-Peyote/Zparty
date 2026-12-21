@@ -10,7 +10,7 @@ wasm-bindgen = "=0.2.130"
 js-sys = "0.3"
 wasm-bindgen-futures = "0.4"
 web-sys = {version = "0.3",features = [
-    "Storage","Url","RtcPeerConnection","RtcConfiguration","RtcIceCandidate","RtcRtpReceiver",
+    "Storage","Url","DomRect","RtcPeerConnection","RtcConfiguration","RtcIceCandidate","RtcRtpReceiver",
     "RtcSessionDescriptionInit","RtcSdpType","RtcIceCandidateInit","RtcRtpTransceiver",
     "RtcRtpTransceiverInit","RtcRtpTransceiverDirection","RtcRtpSender","RtcRtpParameters","RtcSignalingState",
     "MediaStream","MediaStreamTrack","MediaTrackConstraints",

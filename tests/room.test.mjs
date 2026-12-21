@@ -1,4 +1,5 @@
 import { test } from 'node:test'
+import { checkLayout } from './gallery.mjs'
 import assert from 'node:assert/strict'
 import { fork } from 'node:child_process'
 import { once } from 'node:events'
@@ -266,11 +267,14 @@ test('opt-in screen and music, then eight clients in one channel', { timeout: 13
   })
   assert.equal(await third.locator('.stage').count(), 0)
   await guest.locator('.people.grid .stage').waitFor()
+  const sizes = [[1180, 760], [880, 590], [390, 844], [1680, 740]]
+  await checkLayout(guest, 'four', 'grid', sizes)
   await guest.evaluate(() => {
     window.playing = [...document.querySelectorAll('.people video')].map((el) => [el, el.srcObject])
   })
   await click(guest, 'Фокус')
   await guest.locator('.stage.featured').waitFor()
+  await checkLayout(guest, 'film', 'focus', sizes)
   await guest.locator('.stage').hover()
   await button(guest, 'На весь экран').click()
   await click(guest, 'Заглушить трансляцию')
@@ -281,6 +285,7 @@ test('opt-in screen and music, then eight clients in one channel', { timeout: 13
   await button(guest, 'Выйти из полноэкранного режима').click()
   await click(guest, 'Закрепить Арт')
   await guest.locator('.person.featured').filter({ hasText: 'Арт' }).waitFor()
+  await checkLayout(guest, 'camera', 'focus', [[1180, 760], [1680, 740]])
   await click(guest, 'Закрепить экран')
   await guest.locator('.stage.featured').waitFor()
   assert.equal(
@@ -571,6 +576,12 @@ test('opt-in screen and music, then eight clients in one channel', { timeout: 13
   await host.getByTitle('Зрители').filter({ hasText: /^2$/ }).waitFor()
   await click(eighth, 'Сетка')
   await eighth.locator('.people[data-count="9"]').waitFor()
+  await checkLayout(eighth, 'nine', 'grid', sizes)
+  await click(eighth, 'Фокус')
+  await checkLayout(eighth, 'eight-thumbs', 'focus', sizes)
+  await click(eighth, 'Чат')
+  await checkLayout(eighth, 'no-chat', 'focus', [[1180, 760], [390, 844], [844, 390]])
+  await click(eighth, 'Чат')
   for (const listener of listeners) await click(listener, 'Выйти')
   await host.locator('.count').filter({ hasText: /^3$/ }).waitFor()
   await click(host, 'Остановить')

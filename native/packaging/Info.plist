@@ -11,6 +11,7 @@
   <key>CFBundleVersion</key><string>2</string>
   <key>LSMinimumSystemVersion</key><string>14.0</string>
   <key>NSHighResolutionCapable</key><true/>
+  <key>NSCameraUsageDescription</key><string>Для предпросмотра и видеозвонков в канале.</string>
   <key>NSMicrophoneUsageDescription</key><string>Для разговора и передачи звука с инструмента или секвенсора.</string>
 </dict>
 </plist>

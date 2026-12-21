@@ -52,6 +52,7 @@ pub enum Event {
         music: bool,
         audience: usize,
         sharing: bool,
+        camera: bool,
         viewers: usize,
         watching: Vec<String>,
     },
@@ -67,6 +68,10 @@ pub enum Command {
     Listen(String, String),
     Watch(String, String),
     Share(Option<Share>),
+    Camera(Option<video::Camera>),
+    Deaf(bool),
+    Volume(u8),
+    Output(String),
     Processing(u8),
     Leave,
     #[cfg(test)]
@@ -102,6 +107,7 @@ pub fn connect(options: Join, processing: u8) -> Connection {
 struct Call {
     pictures: video::Sink,
     screen: Option<Broadcast>,
+    camera: Option<video::Camera>,
     state: CallState,
     members: Vec<Member>,
     peers: HashMap<String, Peer>,
@@ -111,6 +117,7 @@ struct Call {
     token: Option<String>,
     mixer: Mixer,
     output: Option<cpal::Stream>,
+    output_name: String,
     rtc: mpsc::Sender<Value>,
     local: bool,
     me: String,
@@ -122,6 +129,7 @@ impl Call {
             music: self.sources[1].is_some(),
             audience: self.state.count("music"),
             sharing: self.screen.is_some(),
+            camera: self.camera.is_some(),
             viewers: self.state.count("screen"),
             watching: self.watching.clone(),
         }
@@ -141,6 +149,7 @@ impl Call {
                     .filter(|k| self.watching.contains(k));
                 let system = screen.is_some() && m.live("system");
                 *peer.selection.lock().unwrap() = screen;
+                *peer.camera_key.lock().unwrap() = m.live("camera").then(|| m.id.clone());
                 peer.listen.store(
                     voice | (u8::from(listen) << 1) | (u8::from(system) << 2),
                     Ordering::Release,
@@ -200,6 +209,9 @@ impl Call {
             self.link(&id).await?;
         }
         self.gates();
+        if let Some(camera) = &self.camera {
+            camera.capture.viewers(self.peers.len());
+        }
         Ok(())
     }
     fn capture(
@@ -249,6 +261,9 @@ impl Call {
             .map(|s| s.token.clone());
         self.state.publish(token.clone(), self.token.clone());
         let mut active = vec![];
+        if self.camera.is_some() {
+            active.push("camera");
+        }
         if self.sources[0].is_some() {
             active.push("mic");
         }
@@ -297,6 +312,7 @@ async fn run(
     let mut call = Call {
         pictures,
         screen: None,
+        camera: None,
         state: CallState::default(),
         members: Vec::new(),
         peers: HashMap::new(),
@@ -306,6 +322,7 @@ async fn run(
         token: None,
         mixer: Mixer::default(),
         output: None,
+        output_name: String::new(),
         rtc: rtc_tx,
         local,
         me: String::new(),
@@ -342,6 +359,23 @@ async fn run(
                         Err(e)=>emit!(Event::Notice(e.to_string()))
                     }
                 }
+                Some(Command::Output(name))=>{
+                    if call.output.is_none() {
+                        call.output_name=name;
+                    } else if call.output_name!=name {
+                        match call.mixer.open(&name) {
+                            Ok(stream)=>{call.output=Some(stream);call.output_name=name;}
+                            Err(e)=>emit!(Event::Notice(e.to_string())),
+                        }
+                    }
+                }
+                Some(Command::Volume(n))=>call.mixer.2.store(100-n.min(100),Ordering::Release),
+                Some(Command::Deaf(muted))=>call.mixer.1.store(muted,Ordering::Release),
+                Some(Command::Camera(camera))=>{
+                    call.camera=camera;
+                    if let Some(c)=&call.camera{c.capture.viewers(call.peers.len());}
+                    send!(call.publish());emit!(call.status());
+                }
                 Some(Command::Share(source))=>{
                     if let Some(share)=source{
                         if let Err(e)=call.capture(Slot::System,share.audio.clone(),options.clone(),audio_tx.clone()){
@@ -358,7 +392,7 @@ async fn run(
                     let (id,token,slot)=match cmd{Command::Watch(id,t)=>(id,t,"screen"),Command::Listen(id,t)=>(id,t,"music"),_=>unreachable!()};
                     let need_audio=slot=="music"||call.members.iter().any(|m|m.id==id&&m.live("system"));
                     if need_audio && !cfg!(test) && call.output.is_none(){
-                        match call.mixer.open(){Ok(stream)=>call.output=Some(stream),Err(e)=>{emit!(Event::Notice(e.to_string()));if slot=="music"{continue}}}
+                        match call.mixer.open(&call.output_name){Ok(stream)=>call.output=Some(stream),Err(e)=>{emit!(Event::Notice(e.to_string()));if slot=="music"{continue}}}
                     }
                     let selection:Value=serde_json::from_str(&call.state.select(&id,slot,&token))?;
                     call.watching=serde_json::from_value(selection["watching"].clone())?;
@@ -371,6 +405,16 @@ async fn run(
                     emit!(call.status());
                 }
             },
+            captured=async{call.camera.as_mut().unwrap().packets.recv().await},if call.camera.is_some()=>{
+                match captured{
+                    Some((_,Packet::Encoded(bytes,duration)))=>{
+                        let sample=webrtc::media::Sample{data:bytes.into(),duration,..Default::default()};
+                        for peer in call.peers.values(){let _=peer.video(&sample,true).await;}
+                    }
+                    Some((_,Packet::Ready))=>{}
+                    _=>{call.camera=None;send!(call.publish());emit!(call.status());emit!(Event::Notice("Камера отключена".into()));}
+                }
+            }
             Some((token,packet))=packets.recv()=>{
                 let Some(screen)=call.screen.as_mut().filter(|s|s.token==token) else{continue};
                 match packet{
@@ -380,7 +424,7 @@ async fn run(
                     Packet::End(reason)=>{call.stop_screen();send!(call.publish());emit!(call.status());emit!(Event::Notice(format!("Показ остановлен · {reason}")));}
                     Packet::Encoded(bytes,duration)=>{
                         let sample=webrtc::media::Sample{data:bytes.into(),duration,..Default::default()};
-                        for (id,peer) in &call.peers{if call.state.mask(id)&1!=0{let _=peer.video(&sample).await;}}
+                        for (id,peer) in &call.peers{if call.state.mask(id)&1!=0{let _=peer.video(&sample,false).await;}}
                     }
                 }
             }
@@ -412,7 +456,7 @@ async fn run(
                     "roster"=>{
                         call.roster(&p["members"]).await?;
                         if !cfg!(test) && call.output.is_none() && call.members.iter().any(|m|m.id!=call.me && m.live("mic")){
-                            match call.mixer.open(){Ok(stream)=>call.output=Some(stream),Err(e)=>emit!(Event::Notice(e.to_string()))}
+                            match call.mixer.open(&call.output_name){Ok(stream)=>call.output=Some(stream),Err(e)=>emit!(Event::Notice(e.to_string()))}
                         }
                         emit!(Event::Roster(call.members.clone()));
                         emit!(call.status());
@@ -527,17 +571,31 @@ mod interop {
                     Event::Roster(members) if heard => {
                         if let Some(m) = members
                             .iter()
-                            .find(|m| m.id != native_id && m.live("screen"))
+                            .find(|m| m.id != native_id && m.live("screen") && m.live("camera"))
                         {
                             native
                                 .commands
                                 .send(Command::Watch(m.id.clone(), m.streams["screen"].clone()))
                                 .await
                                 .unwrap();
-                            let frame = timeout(Duration::from_secs(12), native.pictures.recv())
-                                .await
-                                .unwrap()
-                                .unwrap();
+                            let screen_key = format!("{}:screen:{}", m.id, m.streams["screen"]);
+                            let frame = timeout(Duration::from_secs(12), async {
+                                let mut camera = false;
+                                let mut screen = None;
+                                loop {
+                                    let picture = native.pictures.recv().await.unwrap();
+                                    if picture.key == m.id {
+                                        camera = true;
+                                    } else if picture.key == screen_key {
+                                        screen = Some(picture);
+                                    }
+                                    if camera && let Some(frame) = screen.take() {
+                                        break frame;
+                                    }
+                                }
+                            })
+                            .await
+                            .expect("Concurrent camera and screen");
                             assert_eq!(frame.bgra.dimensions(), (320, 180));
                             let [blue, green, red, _] = frame.bgra.get_pixel(100, 100).0;
                             assert!(
@@ -564,6 +622,13 @@ mod interop {
                                     .await
                                     .unwrap();
                                 native.commands.send(Command::SendTestTone).await.unwrap();
+                                let (preview, _frames) = async_channel::bounded(1);
+                                let camera = video::Camera::open(0, preview).await.unwrap();
+                                native
+                                    .commands
+                                    .send(Command::Camera(Some(camera)))
+                                    .await
+                                    .unwrap();
                                 native
                                     .commands
                                     .send(Command::Share(Some(Share {

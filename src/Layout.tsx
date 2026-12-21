@@ -53,12 +53,24 @@ export function useTileMotion(target: string, layout: Layout, count: number) {
   useLayoutEffect(() => {
     const root = gallery.current
     if (!root || !count) return
-    const fit = () => fit_gallery(root, count)
+    const fit = () => {
+      const video = root.querySelector<HTMLVideoElement>('.featured video:not([hidden])')
+      const aspect = video?.videoHeight ? video.videoWidth / video.videoHeight : 0
+      fit_gallery(root, count, !!root.querySelector('.stage'), aspect)
+    }
+    // Video resize does not bubble. Capture changes to track dimensions
+    // without replacing players or disturbing independent audio subscriptions.
+    root.addEventListener('resize', fit, true)
+    root.addEventListener('loadedmetadata', fit, true)
     fit()
     const observer = new ResizeObserver(fit)
     observer.observe(root)
-    return () => observer.disconnect()
-  }, [count])
+    return () => {
+      observer.disconnect()
+      root.removeEventListener('resize', fit, true)
+      root.removeEventListener('loadedmetadata', fit, true)
+    }
+  }, [count, layout, target])
   const before = useRef(new Map<HTMLElement, DOMRect>())
   const remember = () => {
     const root = gallery.current

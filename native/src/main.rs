@@ -28,6 +28,12 @@ impl AssetSource for Assets {
         gpui_kit_assets::AllAssets.list(path)
     }
 }
+fn load_fonts(cx: &App) {
+    let font: &'static [u8] = include_bytes!("../assets/Inter.ttf");
+    if let Err(error) = cx.text_system().add_fonts(vec![Cow::Borrowed(font)]) {
+        eprintln!("Inter unavailable: {error}");
+    }
+}
 fn main() {
     #[cfg(feature = "preview")]
     if let Some(dir) = std::env::var_os("ZPARTY_PREVIEW_DIR") {
@@ -38,6 +44,7 @@ fn main() {
     gpui_platform::application()
         .with_assets(Assets)
         .run(|cx: &mut App| {
+            load_fonts(cx);
             gpui_component::init(cx);
             Theme::change(ThemeMode::Dark, None, cx);
             let bounds = Bounds::centered(None, size(px(1180.), px(760.)), cx);
@@ -77,15 +84,25 @@ fn preview(dir: &std::path::Path) -> anyhow::Result<()> {
         gpui_platform::current_headless_renderer,
     );
     test.update(|cx| {
+        load_fonts(cx);
         gpui_component::init(cx);
         Theme::change(ThemeMode::Dark, None, cx);
     });
     std::fs::create_dir_all(dir)?;
     for (name, width, height) in [
-        ("home", 1160., 720.),
-        ("settings", 880., 590.),
-        ("call", 930., 640.),
+        ("home", 1180., 760.),
+        ("alone", 1180., 760.),
+        ("narrow", 880., 590.),
+        ("settings", 1180., 760.),
+        ("call", 1180., 760.),
         ("screen", 880., 590.),
+        ("screen-wide", 1180., 760.),
+        ("light", 1180., 760.),
+        ("grid", 1180., 760.),
+        ("film", 1180., 760.),
+        ("stage", 1600., 720.),
+        ("duo", 1180., 760.),
+        ("many", 880., 590.),
     ] {
         let win = test.open_window(size(px(width), px(height)), |w, cx| {
             let view = cx.new(|cx| ui::Party::preview(name, w, cx));

@@ -39,7 +39,8 @@ try {
       track.getSettings = () => ({ ...get(), displaySurface: 'monitor' })
       return stream
     }
-    navigator.mediaDevices.getUserMedia = async () => {
+    navigator.mediaDevices.getUserMedia = async (options) => {
+      if (options?.video) return navigator.mediaDevices.getDisplayMedia()
       const ctx = new AudioContext()
       await ctx.resume()
       const tone = ctx.createOscillator()
@@ -53,6 +54,8 @@ try {
   const invite = new URL(process.env.ZPARTY_TEST_URL)
   if (process.env.ZPARTY_STATIC_URL) {
     const site = new URL(process.env.ZPARTY_STATIC_URL)
+    if (site.protocol === 'https:')
+      await page.context().grantPermissions(['local-network-access'], { origin: site.origin })
     await page.goto(site.href)
     await click('Настройки')
     await click('Сервер')
@@ -70,6 +73,8 @@ try {
       throw Error('Endpoint not retained')
     await click('Отмена')
     site.hash = invite.hash
+    if (site.protocol === 'https:')
+      await page.context().grantPermissions(['local-network-access'], { origin: site.origin })
     await page.goto(site.href)
     await page.reload()
   } else {
@@ -152,6 +157,11 @@ try {
   await page.waitForTimeout(500)
   if ((await counts('4')) !== afterSound) throw Error('Screen audio after unsubscribe')
   if ((await videoPackets()) !== after) throw Error('Video after unsubscribe')
+  await click('Камера')
+  await page.waitForFunction(async () => {
+    const stats = await window.peers.find((pc) => pc.connectionState === 'connected').getStats()
+    return [...stats.values()].some((r) => r.type === 'inbound-rtp' && r.mid === '2' && r.framesDecoded > 0)
+  })
   await click('Трансляция')
   await click('Весь экран')
   await click('Выбрать экран')
