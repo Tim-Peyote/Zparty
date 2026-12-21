@@ -1,6 +1,7 @@
 // Both directions use real PeerJS data channels and independent media PCs.
 // Default to a loopback PeerServer. --public explicitly tests the hosted site.
 import { once } from 'node:events'
+import { createInterface } from 'node:readline'
 import { fork, spawn } from 'node:child_process'
 import { createServer } from 'vite'
 import { chromium } from 'playwright'
@@ -10,8 +11,22 @@ process.chdir(fileURLToPath(new URL('../..', import.meta.url)))
 const online = process.argv.includes('--public')
 let browser, peer, site
 const args = ['test', '--locked', '--manifest-path', 'native/Cargo.toml', '--lib']
+// Cargo may wait on another build. Start the room timeout only once the test is ready.
+const build = spawn(process.env.CARGO || 'cargo', [...args, '--no-run', '--message-format=json'], {
+  stdio: ['ignore', 'pipe', 'inherit'],
+})
+const finished = once(build, 'close')
+let executable
+for await (const line of createInterface({ input: build.stdout })) {
+  const event = JSON.parse(line)
+  if (event.reason === 'compiler-message') process.stderr.write(event.message.rendered || '')
+  if (event.target?.name === 'zparty_native' && event.profile?.test && event.executable)
+    executable = event.executable
+}
+if ((await finished)[0] !== 0 || !executable) throw Error('Could not build the Rust peer')
+
 const run = async (name, env = {}) => {
-  const cmd = spawn('cargo', [...args, name, '--', '--ignored', '--nocapture'], {
+  const cmd = spawn(executable, ['--exact', 'session::interop::' + name, '--ignored', '--nocapture'], {
     stdio: 'inherit',
     env: { ...process.env, ...env },
   })
