@@ -152,18 +152,22 @@ fn load_prefs(file: &std::path::Path) -> Prefs {
     }
     prefs
 }
-#[test]
-fn import_channels_only_before_first_save() {
-    let dir = tempfile::tempdir().unwrap();
-    let file = dir.path().join("client.json");
-    let old = file.with_file_name("channels.json");
-    std::fs::write(&old, r#"[{"title":"Студия","id":"one"},{"title":" студия ","id":"two"},{"title":"","id":"bad"}]"#).unwrap();
-    let prefs = load_prefs(&file);
-    assert_eq!(prefs.channels.len(), 1);
-    assert_eq!(prefs.channels[0].title, "Студия");
-    std::fs::write(&file, b"{}").unwrap();
-    assert!(load_prefs(&file).channels.is_empty());
-    assert!(old.is_file());
+#[cfg(test)]
+mod tests {
+    use super::load_prefs;
+    #[test]
+    fn import_channels_only_before_first_save() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("client.json");
+        let old = file.with_file_name("channels.json");
+        std::fs::write(&old, r#"[{"title":"Студия","id":"one"},{"title":" студия ","id":"two"},{"title":"","id":"bad"}]"#).unwrap();
+        let prefs = load_prefs(&file);
+        assert_eq!(prefs.channels.len(), 1);
+        assert_eq!(prefs.channels[0].title, "Студия");
+        std::fs::write(&file, b"{}").unwrap();
+        assert!(load_prefs(&file).channels.is_empty());
+        assert!(old.is_file());
+    }
 }
 fn icon(name: &str, size: f32, color: u32) -> Svg {
     svg()
