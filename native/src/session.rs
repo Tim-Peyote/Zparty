@@ -91,7 +91,39 @@ pub enum Command {
     #[cfg(test)]
     SendTestTone,
 }
+// Hardware callbacks only read the atomic flag. Key releases bypass the command queue.
+pub struct VoiceGate {
+    open: std::sync::atomic::AtomicBool,
+    changed: tokio::sync::Notify,
+}
+impl VoiceGate {
+    fn new() -> Self {
+        Self {
+            open: true.into(),
+            changed: tokio::sync::Notify::new(),
+        }
+    }
+    pub fn set(&self, open: bool) {
+        if self.open.swap(open, Ordering::AcqRel) != open {
+            self.changed.notify_one();
+        }
+    }
+    pub(crate) fn allows(&self, slot: Slot) -> bool {
+        slot != Slot::Mic || self.open.load(Ordering::Acquire)
+    }
+}
+#[test]
+fn push_to_talk_only_gates_voice() {
+    let gate = VoiceGate::new();
+    assert!(gate.allows(Slot::Mic));
+    for open in [false, true, false] {
+        gate.set(open);
+        assert_eq!(gate.allows(Slot::Mic), open);
+        assert!(gate.allows(Slot::Party) && gate.allows(Slot::System));
+    }
+}
 pub struct Connection {
+    pub gate: Arc<VoiceGate>,
     pub commands: mpsc::Sender<Command>,
     pub pictures: async_channel::Receiver<video::Picture>,
     pub events: async_channel::Receiver<Event>,
@@ -107,23 +139,31 @@ pub fn connect_signed(
     let (commands, rx) = mpsc::channel(64);
     let (tx, events) = async_channel::bounded(256);
     let (screen_tx, pictures) = async_channel::bounded(1);
+    let gate = Arc::new(VoiceGate::new());
+    let input_gate = gate.clone();
     std::thread::spawn(move || {
         let result = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
             .map_err(anyhow::Error::from)
-            .and_then(|rt| rt.block_on(run(options, processing, rx, &tx, screen_tx, identity)));
+            .and_then(|rt| {
+                rt.block_on(run(
+                    options, processing, rx, &tx, screen_tx, identity, input_gate,
+                ))
+            });
         if let Err(e) = result {
             let _ = tx.send_blocking(Event::Closed(e.to_string()));
         }
     });
     Connection {
+        gate,
         commands,
         events,
         pictures,
     }
 }
 struct Call {
+    gate: Arc<VoiceGate>,
     pictures: video::Sink,
     screen: Option<Broadcast>,
     camera: Option<video::Camera>,
@@ -253,7 +293,14 @@ impl Call {
             {
                 bail!("Этот вход уже передаётся в другом потоке");
             }
-            Some(audio::input(&name, slot, seq, options, audio)?)
+            Some(audio::input(
+                &name,
+                slot,
+                seq,
+                options,
+                audio,
+                self.gate.clone(),
+            )?)
         } else {
             None
         };
@@ -284,7 +331,7 @@ impl Call {
         if self.camera.is_some() {
             active.push("camera");
         }
-        if self.sources[0].is_some() {
+        if self.sources[0].is_some() && self.gate.allows(Slot::Mic) {
             active.push("mic");
         }
         if self.token.is_some() {
@@ -308,6 +355,7 @@ async fn run(
     events: &async_channel::Sender<Event>,
     pictures: video::Sink,
     identity: Option<crate::identity::Identity>,
+    gate: Arc<VoiceGate>,
 ) -> Result<()> {
     let endpoint = join.endpoint.clone();
     let local = endpoint.starts_with("ws:") || cfg!(test) && endpoint.starts_with("peer-test:");
@@ -328,6 +376,7 @@ async fn run(
     let (audio_tx, mut audio) = mpsc::channel(8);
     let (video_tx, mut packets) = mpsc::channel(3);
     let mut call = Call {
+        gate: gate.clone(),
         pictures,
         screen: None,
         camera: None,
@@ -463,7 +512,11 @@ async fn run(
                 }
             }
             Some(packet)=rtc.recv()=>{send!(packet);}
+            _=gate.changed.notified(), if handshake.joined=>{
+                if call.sources[0].is_some(){send!(call.publish());}
+            }
             Some(frame)=audio.recv()=>{
+                if !gate.allows(frame.slot){continue;}
                 if call.generation[frame.slot as usize]!=frame.generation{continue;}
                 for (id,peer) in &call.peers{
                     if frame.slot.sends_to(call.state.mask(id)) {let _=peer.send(&frame).await;}

@@ -16,6 +16,14 @@ jobs:
           node-version: 22
           cache: npm
       - run: rustup update stable --no-self-update && rustup default stable && rustup target add wasm32-unknown-unknown
+      - name: Check release version
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          version="$(node -p "require('./package.json').version")"
+          test "v$version" = "$GITHUB_REF_NAME"
+          grep -Fqx "version = \"$version\"" native/Cargo.toml
+          grep -Fq "VERSION \"$version\"" native/packaging/windows.nsi
+          grep -Fq "<key>CFBundleVersion</key><string>${version##*.}</string>" native/packaging/Info.plist
       - run: cargo test --workspace --locked --manifest-path engine/Cargo.toml
       - run: npm ci
       - run: npx playwright install --with-deps chromium
@@ -37,44 +45,48 @@ jobs:
         include:
           - os: macos-latest
             target: aarch64-apple-darwin
-            bundle: dmg
-            asset: ZParty-mac-arm64.dmg
-          - os: macos-latest
+            arch: arm64
+          - os: macos-26-intel
             target: x86_64-apple-darwin
-            bundle: dmg
-            asset: ZParty-mac-x64.dmg
+            arch: x64
           - os: windows-latest
             target: x86_64-pc-windows-msvc
-            bundle: nsis
-            asset: ZParty-Windows-x64.exe
+            arch: x64
     runs-on: ${{ matrix.os }}
+    env:
+      MACOSX_DEPLOYMENT_TARGET: '14.0'
+      CMAKE_POLICY_VERSION_MINIMUM: '3.5'
+      VITE_SIGNAL_URL: ${{ vars.VITE_SIGNAL_URL }}
+      VITE_PUBLIC_URL: ${{ vars.VITE_PUBLIC_URL }}
+      OPUS_STATIC: '1'
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-      - run: rustup update stable --no-self-update && rustup default stable && rustup target add wasm32-unknown-unknown ${{ matrix.target }}
+      - run: rustup update stable --no-self-update && rustup default stable && rustup target add ${{ matrix.target }}
         shell: bash
-      - run: npm ci
-      - run: npm run dist -- --target ${{ matrix.target }} --bundles ${{ matrix.bundle }}
+      - run: cargo build --release --locked --manifest-path native/Cargo.toml --target ${{ matrix.target }}
         env:
-          VITE_SIGNAL_URL: ${{ vars.VITE_SIGNAL_URL }}
-          VITE_PUBLIC_URL: ${{ vars.VITE_PUBLIC_URL }}
           VITE_GIPHY_API_KEY: ${{ secrets.VITE_GIPHY_API_KEY }}
-      - if: matrix.target == 'aarch64-apple-darwin'
-        run: cargo test --release --locked --target aarch64-apple-darwin --features tauri/custom-protocol --manifest-path src-tauri/Cargo.toml
-      - name: Collect installer
-        shell: bash
+      - run: cargo test --release --locked --manifest-path native/Cargo.toml --target ${{ matrix.target }}
+      - if: runner.os == 'macOS'
+        run: bash native/packaging/mac.sh native/target/${{ matrix.target }}/release/zparty-native ${{ matrix.arch }}
+      - if: runner.os == 'Windows'
+        shell: pwsh
         run: |
-          cd src-tauri/target/${{ matrix.target }}/release/bundle/${{ matrix.bundle }}
-          cp *.${asset##*.} "$GITHUB_WORKSPACE/$asset"
-        env:
-          asset: ${{ matrix.asset }}
+          New-Item -ItemType Directory -Force release
+          $make = "${env:ProgramFiles(x86)}\NSIS\makensis.exe"
+          if (!(Test-Path $make)) {
+            choco install nsis -y --no-progress
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+          & $make native/packaging/windows.nsi
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $installer = Start-Process .\release\ZParty-Windows-x64.exe -ArgumentList '/S' -Wait -PassThru
+          if ($installer.ExitCode -or !(Test-Path "$env:LOCALAPPDATA\ZParty\zparty.exe")) { throw "Installation failed" }
+          if ((Get-FileHash "$env:LOCALAPPDATA\ZParty\zparty.exe").Hash -ne (Get-FileHash native/target/x86_64-pc-windows-msvc/release/zparty-native.exe).Hash) { throw "Unexpected executable" }
       - uses: actions/upload-artifact@v4
         with:
-          name: ${{ matrix.asset }}
-          path: ${{ matrix.asset }}
+          name: desktop-${{ matrix.target }}
+          path: release/ZParty-*
           if-no-files-found: error
   release:
     if: startsWith(github.ref, 'refs/tags/v')
@@ -90,6 +102,6 @@ jobs:
       - run: |
           cd installers
           sha256sum *.exe *.dmg *.tar.gz > SHA256SUMS.txt
-          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --prerelease --title "ZParty $GITHUB_REF_NAME" --notes "Альфа для тестирования. Нет подписи издателя и нотарификации Apple." *.exe *.dmg *.tar.gz SHA256SUMS.txt
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --prerelease --title "ZParty $GITHUB_REF_NAME" --notes "Rust desktop client for Windows and macOS 14+. Saved channel names are imported on first launch. Local profiles from older WebView builds stay in their original storage. Windows installer unsigned, macOS builds not notarized." *.exe *.dmg *.tar.gz SHA256SUMS.txt
         env:
           GH_TOKEN: ${{ github.token }}

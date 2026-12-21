@@ -2,6 +2,7 @@ mod account;
 mod chat;
 mod layout;
 mod member_menu;
+mod radio;
 mod settings;
 mod sharing;
 use gpui::{FontWeight, prelude::*, *};
@@ -83,6 +84,7 @@ struct Prefs {
     server: String,
     channels: Vec<Channel>,
     mode: u8,
+    ptt: usize,
     device: String,
     output: String,
     camera: u32,
@@ -97,9 +99,11 @@ impl Default for Prefs {
     fn default() -> Self {
         Self {
             name: "Гость".into(),
-            server: std::env::var("ZPARTY_SIGNAL_URL").unwrap_or_default(),
+            server: std::env::var("ZPARTY_SIGNAL_URL")
+                .unwrap_or_else(|_| option_env!("VITE_SIGNAL_URL").unwrap_or_default().into()),
             channels: vec![],
             mode: 2,
+            ptt: 0,
             device: String::new(),
             output: String::new(),
             camera: 0,
@@ -113,8 +117,53 @@ impl Default for Prefs {
     }
 }
 fn path() -> Option<PathBuf> {
-    directories::ProjectDirs::from("com", "TimPeyote", "ZParty Native")
-        .map(|d| d.config_dir().join("client.json"))
+    let preview = directories::ProjectDirs::from("com", "TimPeyote", "ZParty Native")
+        .map(|d| d.config_dir().join("client.json"));
+    if preview
+        .as_ref()
+        .is_some_and(|p| p.exists() || p.with_file_name("profiles").exists())
+    {
+        return preview;
+    }
+    directories::BaseDirs::new().map(|d| {
+        d.data_dir()
+            .join("com.timpeyote.zparty")
+            .join("client.json")
+    })
+}
+fn load_prefs(file: &std::path::Path) -> Prefs {
+    if let Ok(bytes) = std::fs::read(file)
+        && let Ok(mut prefs) = serde_json::from_slice::<Prefs>(&bytes)
+    {
+        if prefs.ptt >= radio::KEYS.len() {
+            prefs.ptt = 1;
+        }
+        return prefs;
+    }
+    let mut prefs = Prefs::default();
+    if let Ok(bytes) = std::fs::read(file.with_file_name("channels.json"))
+        && let Ok(channels) = serde_json::from_slice::<Vec<Channel>>(&bytes)
+    {
+        for channel in channels {
+            let _ = directory::edit(&mut prefs.channels, None, Some(channel.title), || {
+                protocol::random_code().map_err(|e| e.to_string())
+            });
+        }
+    }
+    prefs
+}
+#[test]
+fn import_channels_only_before_first_save() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("client.json");
+    let old = file.with_file_name("channels.json");
+    std::fs::write(&old, r#"[{"title":"Студия","id":"one"},{"title":" студия ","id":"two"},{"title":"","id":"bad"}]"#).unwrap();
+    let prefs = load_prefs(&file);
+    assert_eq!(prefs.channels.len(), 1);
+    assert_eq!(prefs.channels[0].title, "Студия");
+    std::fs::write(&file, b"{}").unwrap();
+    assert!(load_prefs(&file).channels.is_empty());
+    assert!(old.is_file());
 }
 fn icon(name: &str, size: f32, color: u32) -> Svg {
     svg()
@@ -162,6 +211,8 @@ fn field(
 }
 pub struct Party {
     prefs: Prefs,
+    radio: Option<radio::Radio>,
+    gate: Option<std::sync::Arc<session::VoiceGate>>,
     account: account::Account,
     public_room: bool,
     settings: settings::Editor,
@@ -217,10 +268,7 @@ pub struct Party {
 }
 impl Party {
     pub fn new(w: &mut Window, cx: &mut Context<Self>) -> Self {
-        let prefs: Prefs = path()
-            .and_then(|p| std::fs::read(p).ok())
-            .and_then(|v| serde_json::from_slice(&v).ok())
-            .unwrap_or_default();
+        let prefs = path().as_deref().map(load_prefs).unwrap_or_default();
         set_theme(prefs.light, w, cx);
         let name = field("Ваше имя", &prefs.name, false, w, cx);
         let server = field("PeerJS по умолчанию", &prefs.server, false, w, cx);
@@ -242,6 +290,8 @@ impl Party {
             .detach();
         }
         Self {
+            radio: None,
+            gate: None,
             account: account::Account::new(w, cx),
             public_room: false,
             settings: settings::Editor::new(&prefs, cx),
@@ -309,6 +359,10 @@ impl Party {
         }
     }
     fn reset(&mut self) {
+        self.radio.take();
+        if let Some(gate) = self.gate.take() {
+            gate.set(false);
+        }
         self.chooser.clear();
         self.settings.test = None;
         self.generation += 1;
@@ -451,7 +505,10 @@ impl Party {
                         });
                     }
                 }
-                self.mic = mic;
+                if self.mic != mic {
+                    self.mic = mic;
+                    self.configure_radio();
+                }
                 self.music = music;
                 self.audience = audience;
                 self.sharing = sharing;
@@ -514,7 +571,15 @@ impl Party {
         self.save();
         self.want_mic = self.preview_mic.take().is_some();
         self.quick = 0;
-        self.public_room = self.prefs.server.is_empty();
+        let configured = option_env!("VITE_SIGNAL_URL").unwrap_or_default();
+        self.public_room = if configured.is_empty() {
+            self.prefs.server.is_empty()
+        } else {
+            option_env!("VITE_PUBLIC_URL").is_some_and(|url| !url.is_empty())
+                && protocol::endpoint(configured).is_ok_and(|url| {
+                    protocol::endpoint(&self.prefs.server).is_ok_and(|selected| url == selected)
+                })
+        };
         let connection = session::connect_signed(
             Join {
                 endpoint: self.prefs.server.clone(),
@@ -526,6 +591,8 @@ impl Party {
             self.prefs.mode,
             self.account.user.clone(),
         );
+        self.gate = Some(connection.gate);
+        self.configure_radio();
         self.tx = Some(connection.commands);
         self.generation += 1;
         let generation = self.generation;
@@ -635,7 +702,10 @@ impl Party {
             }),
             Action::Link if self.public_room => {
                 cx.write_to_clipboard(ClipboardItem::new_string(format!(
-                    "https://tim-peyote.github.io/Zparty/#{}",
+                    "{}#{}",
+                    option_env!("VITE_PUBLIC_URL")
+                        .filter(|url| !url.is_empty())
+                        .unwrap_or("https://tim-peyote.github.io/Zparty/"),
                     self.code
                 )));
                 self.notice = "Ссылка скопирована".into();

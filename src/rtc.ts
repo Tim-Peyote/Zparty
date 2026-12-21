@@ -12,7 +12,7 @@ import {
   type Badge,
   type Identity,
 } from './identity'
-import { digest, admission } from './native'
+import { digest, admission } from './directory'
 import Peer, { util, type DataConnection, type PeerOptions } from 'peerjs'
 
 export const slots = ['mic', 'music', 'camera', 'screen', 'system'] as const
@@ -199,7 +199,7 @@ export class Session {
       20000,
     )
     if (this.server) return this.openServer()
-    if (this.host) this.core = await authority<Packet>(this.hostId)
+    if (this.host) this.core = await authority<Packet>()
     if (this.closed) return
     const peer = (this.peer = new Peer(this.id, options))
     peer.on('error', (e) => {

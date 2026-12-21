@@ -67,7 +67,7 @@ import {
   PartyPicker,
   type Feed,
 } from './Broadcasts'
-import { native, channels, editChannel, type Channel } from './native'
+import { channels, editChannel, type Channel } from './directory'
 import { Logo } from './art'
 import { Account, Avatar } from './Account'
 import { profile, type Identity } from './identity'
@@ -75,9 +75,7 @@ import { Session, type Member, type Room, type Tracks, type Message } from './rt
 import { Capture, defaults, type Preferences } from './media'
 
 const presets: Channel[] = [{ id: 'default', title: 'Общая' }]
-const webUrl =
-  import.meta.env.VITE_PUBLIC_URL ||
-  (!native ? location.origin + location.pathname : 'https://tim-peyote.github.io/Zparty/')
+const webUrl = import.meta.env.VITE_PUBLIC_URL || location.origin + location.pathname
 type Modal =
   | 'quality'
   | 'account'
@@ -475,7 +473,7 @@ function App() {
     return () => window.removeEventListener('beforeunload', close)
   }, [])
 
-  usePushToTalk(capture, local.mic, prefs, info)
+  usePushToTalk(capture, local.mic, prefs)
   useFeedback(prefs, room, room ? local : previewTracks, deaf, members, unread)
   useEffect(() => {
     if (modal === 'settings') void access.refresh()

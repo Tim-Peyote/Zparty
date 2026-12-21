@@ -177,6 +177,7 @@ pub fn input(
     generation: u64,
     options: Arc<AtomicU8>,
     tx: mpsc::Sender<Frame>,
+    gate: Arc<crate::session::VoiceGate>,
 ) -> Result<Input> {
     let music = slot != Slot::Mic;
     let device = device(name)?;
@@ -205,17 +206,23 @@ pub fn input(
         device: &cpal::Device,
         config: &StreamConfig,
         channels: usize,
-        music: bool,
+        slot: Slot,
+        gate: Arc<crate::session::VoiceGate>,
         blocks: mpsc::Sender<[f32; 960]>,
     ) -> Result<Stream>
     where
         f32: FromSample<T>,
     {
+        let music = slot != Slot::Mic;
         let mut pcm = [0f32; 960];
         let mut index = 0;
         Ok(device.build_input_stream(
             config,
             move |samples: &[T], _| {
+                if !gate.allows(slot) {
+                    index = 0;
+                    return;
+                }
                 for frame in samples.chunks_exact(channels) {
                     pcm[index] = frame[0].to_sample();
                     index += 1;
@@ -234,9 +241,9 @@ pub fn input(
         )?)
     }
     let stream = match format {
-        SampleFormat::F32 => open::<f32>(&device, &config, channels, music, blocks)?,
-        SampleFormat::I16 => open::<i16>(&device, &config, channels, music, blocks)?,
-        SampleFormat::U16 => open::<u16>(&device, &config, channels, music, blocks)?,
+        SampleFormat::F32 => open::<f32>(&device, &config, channels, slot, gate, blocks)?,
+        SampleFormat::I16 => open::<i16>(&device, &config, channels, slot, gate, blocks)?,
+        SampleFormat::U16 => open::<u16>(&device, &config, channels, slot, gate, blocks)?,
         _ => bail!("Формат входа не поддерживается"),
     };
     stream.play()?;

@@ -21,7 +21,7 @@ Keep the default listen address `127.0.0.1:8787` behind a TLS reverse proxy. For
 
 The bundled website connects to its own server. To build desktop and static web clients for the same deployment, set `VITE_SIGNAL_URL=wss://your-host/ws` and `VITE_PUBLIC_URL=https://your-host/` in the build environment. The GitHub workflows read these repository variables. Rebuild both clients together. Without a configured endpoint the standalone desktop and GitHub Pages clients host room state locally and use PeerJS Cloud for signalling.
 
-On GitHub Pages, **Настройки → Сервер** selects a trusted WSS address for new rooms in this tab. The default is PeerJS. Server addresses are never taken from invite links. The native GPUI preview accepts the same WSS address.
+On GitHub Pages, **Настройки → Сервер** selects a trusted WSS address for new rooms in this tab. The default is PeerJS. Server addresses are never taken from invite links. The desktop client accepts the same WSS address.
 
 Media travels directly between peers. The server has no SFU, TURN relay or account service. Restrictive networks can prevent direct connections. Each additional viewer uses publisher upload bandwidth. The server can read room events and chat while the room is open.
 

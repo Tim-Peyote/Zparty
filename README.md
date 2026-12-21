@@ -6,4 +6,4 @@ Voice, video, game streaming and live rehearsals in one room.
 
 <sub>Alpha · Windows installers are unsigned. macOS builds are not notarized.</sub>
 
-[Native GPUI preview](native/README.md) · [Self-hosting](engine/README.md)
+[Desktop guide](native/README.md) · [Self-hosting](engine/README.md)

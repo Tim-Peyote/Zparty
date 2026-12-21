@@ -1,4 +1,4 @@
-import { digest } from './native'
+import { digest } from './directory'
 
 export type Profile = { name: string; color: string; avatar: string }
 export type User = Profile & { login: string; tag: string }

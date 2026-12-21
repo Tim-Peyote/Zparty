@@ -26,6 +26,7 @@ pub(super) enum List {
     Input,
     Output,
     Noise,
+    Radio,
 }
 #[derive(Clone)]
 pub(super) enum Edit {
@@ -35,6 +36,7 @@ pub(super) enum Edit {
     Output(String),
     Party(String),
     Noise(u8),
+    Radio(usize),
     Studio,
     Test,
     Camera(u32),
@@ -129,7 +131,11 @@ impl Party {
         self.settings.test = None;
         let change_mic = next.device != self.prefs.device;
         let change_output = next.output != self.prefs.output;
+        let change_radio = next.ptt != self.prefs.ptt;
         self.prefs = next;
+        if change_radio {
+            self.configure_radio();
+        }
         self.volume = self.prefs.volume;
         self.height = self.prefs.height;
         self.fps = self.prefs.fps;
@@ -168,6 +174,7 @@ impl Party {
                 e.test = None;
                 e.draft.device = d;
             }
+            Edit::Radio(index) => e.draft.ptt = index,
             Edit::Output(d) => e.draft.output = d,
             Edit::Party(d) => e.draft.party = d,
             Edit::Camera(i) => e.draft.camera = i,
@@ -235,6 +242,7 @@ impl Party {
             List::Input => "input",
             List::Output => "output",
             List::Noise => "noise",
+            List::Radio => "radio",
         };
         let open = self.settings.menu == Some(list);
         col()
@@ -267,7 +275,7 @@ impl Party {
                         .gap_1()
                         .children(
                             std::iter::once(String::new())
-                                .filter(|_| list != List::Noise)
+                                .filter(|_| !matches!(list, List::Noise | List::Radio))
                                 .chain(items.iter().cloned())
                                 .enumerate()
                                 .map(|(i, d)| {
@@ -275,6 +283,7 @@ impl Party {
                                         List::Input => Edit::Mic(d.clone()),
                                         List::Output => Edit::Output(d.clone()),
                                         List::Noise => Edit::Noise(i as u8),
+                                        List::Radio => Edit::Radio(i),
                                     };
                                     self.button(
                                         format!("{key}-{i}"),
@@ -312,7 +321,9 @@ impl Party {
                     .child(icon("mic-vocal",17.,FG)).child(div().flex_1().child("Студийный голос"))
                     .child(row().w(px(36.)).h(px(21.)).p(px(3.)).rounded_full().bg(paint(if studio{GREEN}else{0x505150})).when(studio,|el|el.justify_end()).child(div().size(px(15.)).rounded_full().bg(paint(if studio{0x112620}else{0xffffff})))))
                 .child(label("Выравнивает громкость микрофона и смягчает резкие звуки. Звук трансляции и репетиции остаётся без изменений.").text_size(px(12.))))
-            .child(self.picker(List::Noise,"Шумоподавление",LEVELS[(d.mode&3) as usize],&LEVELS.map(String::from),cx))
+            .child(row().items_start().gap_3()
+                .child(self.picker(List::Noise,"Шумоподавление",LEVELS[(d.mode&3) as usize],&LEVELS.map(String::from),cx))
+                .child(self.picker(List::Radio,"Рация · удерживать",radio::KEYS[d.ptt],&radio::KEYS.map(String::from),cx)))
     }
     pub(super) fn settings_view(&self, window: &Window, cx: &Context<Self>) -> Div {
         let e = &self.settings;

@@ -1,6 +1,5 @@
 import { capture_display, QualityPicker } from './generated/zparty_client'
 import { Choice, audioOptions } from './Choice'
-import { native } from './native'
 import { PinTile } from './Layout'
 import { changeQuality, receiverFps, surfaceName, type Surface } from './stream'
 import { useLayoutEffect, useEffect, useRef, useState } from 'react'
@@ -180,7 +179,7 @@ export function ScreenPicker({
     ['window', AppWindow, 'Окно приложения'],
     ['monitor', Monitor, 'Весь экран'],
   ]
-  if (!native && /Chrome|Chromium|Edg\//.test(navigator.userAgent))
+  if (/Chrome|Chromium|Edg\//.test(navigator.userAgent))
     sources.push(['browser', PanelsTopLeft, 'Вкладка'])
   return (
     <form

@@ -355,7 +355,13 @@ impl Party {
                         self.tool(
                             "mic-quick",
                             if mic { "mic" } else { "mic-off" },
-                            if mic {
+                            if self.mic && self.prefs.ptt != 0 {
+                                if self.radio.is_some() {
+                                    "Рация · удерживайте назначенную клавишу"
+                                } else {
+                                    "Рация недоступна · смените клавишу"
+                                }
+                            } else if mic {
                                 "Выключить микрофон"
                             } else {
                                 "Включить микрофон"

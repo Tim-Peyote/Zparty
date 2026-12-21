@@ -14,8 +14,6 @@ import {
   Utensils,
 } from 'lucide-react'
 import { apiKey, gifUrl, gifFromLink, providerSearch, searchGifs, validGif, type Gif } from './gifs'
-import { invoke } from '@tauri-apps/api/core'
-import { native } from './native'
 
 declare const __EMOJI_GROUPS__: string[][]
 const groups = __EMOJI_GROUPS__
@@ -172,12 +170,6 @@ function GifPanel({ send }: { send: (gif: Gif) => void }) {
       target="_blank"
       rel="noopener noreferrer"
       href={providerSearch(q)}
-      onClick={(e) => {
-        if (native) {
-          e.preventDefault()
-          void invoke('open_giphy', { query: q }).catch(() => report('Не удалось открыть браузер'))
-        }
-      }}
     >
       {q ? 'Искать на GIPHY' : 'Открыть GIPHY'}
       <ExternalLink />

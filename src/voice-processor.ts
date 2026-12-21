@@ -12,7 +12,7 @@ type Dsp = {
 }
 type Options = { binary?: ArrayBuffer; dsp: ArrayBuffer; studio: boolean; strength: number }
 // AudioWorklet is the browser's real-time entry point. Copy one render quantum
-// across the boundary, never send PCM through the UI thread or Tauri IPC.
+// across the boundary, never send PCM through the UI thread.
 class VoiceProcessor extends AudioWorkletProcessor {
   private model?: GtcrnProcessor
   private stopped = false

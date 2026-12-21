@@ -1,7 +1,5 @@
-import { invoke } from '@tauri-apps/api/core'
 import { BrowserRoom, connection_endpoint } from './generated/zparty_client'
 import type { User } from './identity'
-import { native } from './native'
 
 type Command<P> =
   | { op: 'join' | 'rename'; id: string; person: User }
@@ -13,12 +11,7 @@ export type Authority<P> = {
   close(): void
 }
 
-export async function authority<P>(session: string): Promise<Authority<P>> {
-  if (native)
-    return {
-      run: (command) => invoke('room_command', { session, command }),
-      close: () => void invoke('room_command', { session, command: null }).catch(() => {}),
-    }
+export async function authority<P>(): Promise<Authority<P>> {
   const core = new BrowserRoom()
   return {
     async run(command) {
@@ -35,10 +28,10 @@ export async function authority<P>(session: string): Promise<Authority<P>> {
 // the same room authority locally and use the existing signalling transport.
 const configured: string =
   import.meta.env.VITE_SIGNAL_URL ||
-  (!native && document.querySelector<HTMLMetaElement>('meta[name="zparty-ws"]')?.content) ||
+  document.querySelector<HTMLMetaElement>('meta[name="zparty-ws"]')?.content ||
   ''
 
-export const selectableServer = !native && !configured
+export const selectableServer = !configured
 export function selectedServer() {
   return selectableServer ? connection_endpoint() : ''
 }

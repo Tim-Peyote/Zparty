@@ -1,4 +1,4 @@
-//! Room authority shared by the standalone server, Tauri and browser hosts.
+//! Room authority shared by the standalone server, desktop and browser hosts.
 //! The transport authenticates users. The sender of a media event is always
 //! taken from the connection, never from untrusted JSON.
 use serde::{Deserialize, Serialize};

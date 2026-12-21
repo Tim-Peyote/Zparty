@@ -3,8 +3,6 @@ import { sounds } from './feedback'
 import { MicVocal, ChevronUp } from 'lucide-react'
 import { Choice, audioOptions, systemDevice } from './Choice'
 import { useEffect, useRef, useState, useLayoutEffect } from 'react'
-import { register, unregister } from '@tauri-apps/plugin-global-shortcut'
-import { native } from './native'
 import { hasVoiceProcessor } from './microphone'
 import type { Capture, Preferences } from './media'
 
@@ -170,11 +168,7 @@ export function VoiceSettings({ p, set }: { p: Preferences; set: (p: Preferences
             value={p.hotkey}
             change={(hotkey) => set({ ...p, hotkey })}
           />
-          <small>
-            {native
-              ? 'Горячая клавиша действует и во время игры.'
-              : 'Горячая клавиша действует в активной вкладке.'}
-          </small>
+          <small>Горячая клавиша действует в активной вкладке.</small>
         </>
       )}
       <div className="processing">
@@ -218,12 +212,10 @@ export function VoiceSettings({ p, set }: { p: Preferences; set: (p: Preferences
   )
 }
 
-let registrations = Promise.resolve()
 export function usePushToTalk(
   capture: Capture,
   mic: MediaStreamTrack | undefined,
   p: Preferences,
-  info: (text: string) => void,
 ) {
   useEffect(() => {
     if (!mic) return
@@ -235,25 +227,6 @@ export function usePushToTalk(
     const key = p.hotkey
     const press = (down: boolean) => {
       if (!disposed && capture.tracks.mic === mic) capture.gate(down)
-    }
-    if (native) {
-      let bound = false
-      registrations = registrations.then(async () => {
-        if (disposed) return
-        try {
-          await register(key, (event) => press(event.state === 'Pressed'))
-          bound = true
-        } catch {
-          if (!disposed) info('Не удалось назначить клавишу рации. Выберите другую в настройках.')
-        }
-      })
-      return () => {
-        press(false)
-        disposed = true
-        registrations = registrations.then(async () => {
-          if (bound) await unregister(key).catch(() => {})
-        })
-      }
     }
     const parts = key.split('+')
     const code = parts.at(-1) === 'V' ? 'KeyV' : parts.at(-1)

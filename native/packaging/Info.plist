@@ -2,16 +2,18 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-  <key>CFBundleName</key><string>ZParty Native</string>
-  <key>CFBundleExecutable</key><string>ZParty Native</string>
-  <key>CFBundleIdentifier</key><string>com.timpeyote.zparty.native</string>
+  <key>CFBundleName</key><string>ZParty</string>
+  <key>CFBundleExecutable</key><string>zparty</string>
+  <key>CFBundleIdentifier</key><string>com.timpeyote.zparty</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleIconFile</key><string>icon.icns</string>
   <key>CFBundleShortVersionString</key><string>0.1.0</string>
-  <key>CFBundleVersion</key><string>2</string>
+  <key>CFBundleVersion</key><string>16</string>
   <key>LSMinimumSystemVersion</key><string>14.0</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSCameraUsageDescription</key><string>Для предпросмотра и видеозвонков в канале.</string>
   <key>NSMicrophoneUsageDescription</key><string>Для разговора и передачи звука с инструмента или секвенсора.</string>
+  <key>NSLocalNetworkUsageDescription</key><string>Для прямой связи с участниками в локальной сети.</string>
+  <key>NSScreenCaptureUsageDescription</key><string>Для показа выбранного экрана или окна участникам канала.</string>
 </dict>
 </plist>
